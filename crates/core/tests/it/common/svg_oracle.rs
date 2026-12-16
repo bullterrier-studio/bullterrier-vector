@@ -81,6 +81,14 @@ pub(crate) struct Agreement {
     pub(crate) edge_pixels: usize,
 }
 
+impl Agreement {
+    /// Whether the two renderers show the same picture: inside the shapes within 4 levels, and on at most one edge
+    /// pixel in a hundred more than 40 levels apart.
+    pub(crate) fn is_close(&self) -> bool {
+        self.interior <= 4 && self.edge_over_40 * 100 <= self.edge_pixels
+    }
+}
+
 /// The channels of a pixel as `[alpha, red * alpha, green * alpha, blue * alpha]`, each 0 to 255.
 fn premultiplied([red, green, blue, alpha]: [u8; 4]) -> [i32; 4] {
     let times = |channel: u8| (i32::from(channel) * i32::from(alpha) + 127) / 255;
@@ -97,9 +105,35 @@ pub(crate) fn svg_agrees(
     let size = Size::px(width as f64, height as f64);
     let ours = drawing.to_rgba(size, &Values::new())?;
     let svg = drawing.to_svg(size, &Values::new())?;
-    let tree = usvg::Tree::from_str(&svg, &usvg::Options::default())?;
+    compare(&ours, &svg, width, height)
+}
+
+/// The pixels of `Drawing::from_svg(source)` as `to_rgba` draws them and the pixels `resvg` draws from `source` itself,
+/// compared: whether the import shows what the file shows. `source` is scaled to fill the `width` by `height` frame.
+pub(crate) fn import_agrees(
+    source: &str,
+    width: usize,
+    height: usize,
+) -> Result<Agreement, Box<dyn std::error::Error>> {
+    #[expect(clippy::cast_precision_loss, reason = "test sizes are small")]
+    let size = Size::px(width as f64, height as f64);
+    let ours = Drawing::from_svg(source)?.to_rgba(size, &Values::new())?;
+    if ours.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 0) {
+        return Err("the import paints nothing".into());
+    }
+    compare(&ours, source, width, height)
+}
+
+/// `ours` (straight RGBA) against what `resvg` draws from `svg` at `width` by `height`.
+fn compare(ours: &[u8], svg: &str, width: usize, height: usize) -> Result<Agreement, Box<dyn std::error::Error>> {
+    let tree = usvg::Tree::from_str(svg, &usvg::Options::default())?;
     let mut pixmap = Pixmap::new(u32::try_from(width)?, u32::try_from(height)?).ok_or("no pixmap")?;
-    resvg::render(&tree, Transform::identity(), &mut pixmap.as_mut());
+    // the source's own size is the frame: scale it to the pixmap as `to_rgba` scales the design frame
+    let scale = Transform::from_scale(
+        f32::from(u16::try_from(width)?) / tree.size().width(),
+        f32::from(u16::try_from(height)?) / tree.size().height(),
+    );
+    resvg::render(&tree, scale, &mut pixmap.as_mut());
     // the pixmap is premultiplied, `to_rgba` straight
     let theirs: Vec<[i32; 4]> = pixmap
         .data()

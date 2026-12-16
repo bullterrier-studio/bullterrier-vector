@@ -1,6 +1,7 @@
 //! `Drawing::from_svg`: an SVG file read into a drawing that keeps its ids, classes and groups as attributes.
 
 mod affine;
+mod doctype;
 mod shapes;
 mod style;
 
@@ -110,16 +111,14 @@ impl Drawing {
                 format!("is {} bytes, past MAX_DOCUMENT_BYTES {MAX_DOCUMENT_BYTES}", text.len()),
             ));
         }
+        doctype::check_entities(text)?;
         let options = ParsingOptions {
+            allow_dtd: true,
             nodes_limit: MAX_SVG_NODES,
             ..ParsingOptions::default()
         };
         let document = Document::parse_with_options(text, options).map_err(|error| match error {
             roxmltree::Error::NodesLimitReached => too_many_elements(),
-            roxmltree::Error::DtdDetected => Error::parameter(
-                "svg",
-                "starts with a <!DOCTYPE>, which is not read (its entities could expand without bound); remove the <!DOCTYPE> line",
-            ),
             other => Error::parameter("svg", format!("is not XML: {other}")),
         })?;
         let root = svg_root(&document)?;
