@@ -394,9 +394,9 @@ const NOT_READ: [(&str, &str, &[&str]); 22] = [
     ),
     ("text without a font", "<text>hi</text>", &["<text>", "font-family"]),
     (
-        "gradient fill",
+        "gradient fill that is not there",
         r#"<rect width="1" height="1" fill="url(#g)"/>"#,
-        &["fill=\"url(#g)\"", "gradients"],
+        &["url(#g)", "not an element"],
     ),
     (
         "clip path attribute",

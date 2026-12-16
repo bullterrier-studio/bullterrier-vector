@@ -3,15 +3,16 @@
 mod affine;
 mod css;
 mod doctype;
+mod gradient;
 mod shapes;
 mod style;
 mod text;
 
 use self::affine::Affine;
 use self::shapes::Failure;
-use self::style::Painting;
+use self::style::{Ink, Painting};
 use crate::limits::{MAX_DOCUMENT_BYTES, MAX_SVG_DEPTH, MAX_SVG_ELEMENTS, MAX_SVG_NODES};
-use crate::{Color, Drawing, Error, Font, Path, Shape, Stroke};
+use crate::{Color, Drawing, Error, Font, Paint, Path, Rect, Shape, Stroke};
 use roxmltree::{Document, Node, ParsingOptions};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -319,7 +320,7 @@ impl Drawing {
             } else if name == "text" {
                 items.extend(text::drawn(node, &inherited, opacity, &context)?);
             } else {
-                items.push(drawn(node, &inherited, opacity)?);
+                items.push(drawn(node, &inherited, opacity, &context)?);
             }
         }
         let drawing = Self::new(items).with_size(width, height);
@@ -451,17 +452,23 @@ fn inherit(node: Node<'_, '_>, parent: &Inherited, context: &Context<'_, '_>) ->
 }
 
 /// The drawing of the shape element `node`.
-fn drawn(node: Node<'_, '_>, here: &Inherited, opacity: f64) -> Result<Drawing, Error> {
+fn drawn(
+    node: Node<'_, '_>,
+    here: &Inherited,
+    opacity: f64,
+    context: &Context<'_, '_>,
+) -> Result<Drawing, Error> {
     let path = shapes::outline(node).map_err(|failure| match failure {
         Failure::Message(why) => refuse(node, why),
         Failure::Path(error) => refuse(node, error.reason()),
     })?;
+    let bounds = path.bounds().ok();
     let path: Path = path
         .map_points(|point| Ok(here.ctm.apply(point)))
         .map_err(|error| refuse(node, error.reason()))?;
     let mut shape = Shape::from_path(path, 0);
     name(&mut shape, node, here);
-    painted(Drawing::from(shape), node, here, opacity)
+    painted(&Drawing::from(shape), node, here, opacity, bounds, context)
 }
 
 /// `shape` with the `id` and `class` of `node` and the `group` it is in.
@@ -477,11 +484,25 @@ fn name(shape: &mut Shape, node: Node<'_, '_>, here: &Inherited) {
     attributes.group = here.group.as_deref().map(Arc::from);
 }
 
-/// `drawing` filled and stroked as `here` paints, at `opacity`.
-fn painted(drawing: Drawing, node: Node<'_, '_>, here: &Inherited, opacity: f64) -> Result<Drawing, Error> {
+/// `drawing` filled and stroked as `here` paints, at `opacity`; `bounds` is the box of what is painted, before its
+/// transform, which a gradient on the box is laid on.
+fn painted(
+    drawing: &Drawing,
+    node: Node<'_, '_>,
+    here: &Inherited,
+    opacity: f64,
+    bounds: Option<Rect>,
+    context: &Context<'_, '_>,
+) -> Result<Drawing, Error> {
     let painting = &here.painting;
-    let mut drawing = drawing.fill(style::faded(painting.fill, painting.fill_opacity));
-    if painting.stroke != crate::Color::NONE && painting.stroke_width > 0.0 {
+    let paint = |ink: &Ink, alpha: f64| -> Result<Paint, Error> {
+        match ink {
+            Ink::Color(color) => Ok(Paint::Color(style::faded(*color, alpha))),
+            Ink::Gradient(id) => gradient::paint(id, node, here, bounds, alpha, context),
+        }
+    };
+    let mut drawing = drawing.fill(paint(&painting.fill, painting.fill_opacity)?);
+    if painting.stroke != Ink::Color(Color::NONE) && painting.stroke_width > 0.0 {
         let scale = here.ctm.even_scale().ok_or_else(|| {
             refuse(
                 node,
@@ -489,7 +510,7 @@ fn painted(drawing: Drawing, node: Node<'_, '_>, here: &Inherited, opacity: f64)
             )
         })?;
         drawing = drawing.stroke(
-            Stroke::new(style::faded(painting.stroke, painting.stroke_opacity))
+            Stroke::new(paint(&painting.stroke, painting.stroke_opacity)?)
                 .width(painting.stroke_width * scale)
                 .join(painting.join)
                 .cap(painting.cap)

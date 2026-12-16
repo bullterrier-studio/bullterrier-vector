@@ -4,7 +4,9 @@ use crate::{Align, Cap, Color, Join};
 use std::collections::BTreeMap;
 
 /// The properties that are read.
-const READ: [&str; 13] = [
+const READ: [&str; 15] = [
+    "stop-color",
+    "stop-opacity",
     "color",
     "font-family",
     "font-size",
@@ -113,12 +115,19 @@ pub(super) fn declared<'a>(
     Ok(found)
 }
 
+/// What a fill or stroke is painted with: a colour, or the gradient an id names.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum Ink {
+    Color(Color),
+    Gradient(String),
+}
+
 /// What is painted and how, as a group hands it down to what it holds.
 #[derive(Debug, Clone)]
 pub(super) struct Painting {
-    pub(super) fill: Color,
+    pub(super) fill: Ink,
     pub(super) fill_opacity: f64,
-    pub(super) stroke: Color,
+    pub(super) stroke: Ink,
     pub(super) stroke_opacity: f64,
     pub(super) stroke_width: f64,
     pub(super) join: Join,
@@ -136,9 +145,9 @@ impl Default for Painting {
     /// SVG's own defaults: filled black, not stroked, a stroke 1 wide with mitered joins and butt caps.
     fn default() -> Self {
         Self {
-            fill: Color::hex(0),
+            fill: Ink::Color(Color::hex(0)),
             fill_opacity: 1.0,
-            stroke: Color::NONE,
+            stroke: Ink::Color(Color::NONE),
             stroke_opacity: 1.0,
             stroke_width: 1.0,
             join: Join::Miter,
@@ -162,8 +171,8 @@ impl Painting {
             let value = value.as_str();
             match name.as_str() {
                 "color" => self.color = Some(colour(name, value, self.color)?),
-                "fill" => self.fill = colour(name, value, self.color)?,
-                "stroke" => self.stroke = colour(name, value, self.color)?,
+                "fill" => self.fill = ink(name, value, self.color)?,
+                "stroke" => self.stroke = ink(name, value, self.color)?,
                 "font-family" => self.family = Some(value.to_owned()),
                 "font-size" => {
                     self.font_size = length(name, value)?;
@@ -259,6 +268,35 @@ fn length(name: &str, value: &str) -> Result<f64, String> {
     }
 }
 
+/// What a stop paints: its `stop-color` (black unless set) and its `stop-opacity`, `current` standing for `currentColor`.
+///
+/// # Errors
+/// A colour or opacity that cannot be read.
+pub(super) fn stop(declared: &BTreeMap<String, String>, current: Option<Color>) -> Result<(Color, f64), String> {
+    let color = declared
+        .get("stop-color")
+        .map_or(Ok(Color::hex(0)), |value| colour("stop-color", value, current))?;
+    let opacity = declared
+        .get("stop-opacity")
+        .map_or(Ok(1.0), |value| fraction("stop-opacity", value))?;
+    Ok((color, opacity))
+}
+
+/// A paint: a colour, or `url(#id)`, the gradient with that id.
+fn ink(name: &str, value: &str, current: Option<Color>) -> Result<Ink, String> {
+    let Some(reference) = value.strip_prefix("url(") else {
+        return colour(name, value, current).map(Ink::Color);
+    };
+    let id = reference
+        .split(')')
+        .next()
+        .map(|inside| inside.trim().trim_matches(['"', '\'']))
+        .and_then(|inside| inside.strip_prefix('#'))
+        .filter(|id| !id.is_empty());
+    id.map(|id| Ink::Gradient(id.to_owned()))
+        .ok_or_else(|| format!("has {name}=\"{value}\": a reference is url(#id) to an element of this file"))
+}
+
 /// A colour as `#rgb`, `#rrggbb`, `#rrggbbaa`, `none` or `currentColor`, which is `current`.
 fn colour(name: &str, value: &str, current: Option<Color>) -> Result<Color, String> {
     if value == "currentColor" {
@@ -269,9 +307,7 @@ fn colour(name: &str, value: &str, current: Option<Color>) -> Result<Color, Stri
         });
     }
     if value.starts_with("url(") {
-        return Err(format!(
-            "has {name}=\"{value}\": gradients and patterns are not read; paint with one colour"
-        ));
+        return Err(format!("has {name}=\"{value}\": only fill and stroke are painted with a gradient"));
     }
     Color::parse(value).map_err(|_| unreadable(name, value))
 }

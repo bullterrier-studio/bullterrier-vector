@@ -2,7 +2,7 @@
 //! matrix, so what is imported is shapes like the rest of the file.
 
 use super::{Context, Inherited, inherit, refuse};
-use crate::{Drawing, Error, Point, Shape, Text, Values, text};
+use crate::{Drawing, Error, Point, Rect, Shape, Text, Values, text};
 use roxmltree::Node;
 
 /// One line to set: where its baseline starts and what it says, with what its element inherits.
@@ -55,6 +55,14 @@ pub(super) fn drawn(
         let glyphs = set
             .shapes(&Values::new())
             .map_err(|error| refuse(line.from, error.reason()))?;
+        let bounds = glyphs
+            .iter()
+            .filter_map(|glyph| glyph.path().bounds().ok())
+            .reduce(|one, other| {
+                let (left, top) = (one.x.min(other.x), one.y.min(other.y));
+                let (right, bottom) = ((one.x + one.width).max(other.x + other.width), (one.y + one.height).max(other.y + other.height));
+                Rect { x: left, y: top, width: right - left, height: bottom - top }
+            });
         for glyph in glyphs {
             let path = glyph
                 .path()
@@ -66,7 +74,7 @@ pub(super) fn drawn(
                 shape.attributes_mut().origin = Some(line.here.ctm.apply(origin));
             }
             super::name(&mut shape, line.from, &line.here);
-            drawings.push(super::painted(Drawing::from(shape), line.from, &line.here, line.opacity)?);
+            drawings.push(super::painted(&Drawing::from(shape), line.from, &line.here, line.opacity, bounds, context)?);
         }
     }
     Ok(drawings)

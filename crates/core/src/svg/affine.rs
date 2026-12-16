@@ -63,6 +63,30 @@ impl Affine {
         (even && right_angle).then_some(across)
     }
 
+    /// The matrix that takes the unit square to the box at `(x, y)` of this size.
+    pub(super) const fn box_of(x: f64, y: f64, width: f64, height: f64) -> Self {
+        Self::new(width, 0.0, 0.0, height, x, y)
+    }
+
+    /// The line a gradient from `from` to `to` becomes under this matrix, as the point where it is 0 and the point
+    /// where it is 1; `None` if the two points are one or the matrix flattens the plane.
+    ///
+    /// The position along a gradient is a linear function of the point, so it is one still after any matrix, and a
+    /// line along its direction at its rate says it all (the lines of one colour need not be at right angles to it).
+    pub(super) fn gradient_line(self, from: Point, to: Point) -> Option<(Point, Point)> {
+        let (dx, dy) = (to.x - from.x, to.y - from.y);
+        let length = dx * dx + dy * dy;
+        let det = self.a * self.d - self.b * self.c;
+        if length == 0.0 || det == 0.0 || !det.is_finite() {
+            return None;
+        }
+        // the gradient vector `d` as a covector: the inverse transpose of the linear part, applied to it
+        let (gx, gy) = ((self.d * dx - self.b * dy) / (det * length), (self.a * dy - self.c * dx) / (det * length));
+        let rate = gx * gx + gy * gy;
+        let start = self.apply(from);
+        Some((start, Point::new(start.x + gx / rate, start.y + gy / rate)))
+    }
+
     /// The matrix a `transform` attribute describes.
     ///
     /// # Errors
