@@ -381,7 +381,7 @@ fn what_does_not_draw_is_skipped() -> Outcome {
 }
 
 /// What each case is, the document or the body of one, and the words its error must hold.
-const NOT_READ: [(&str, &str, &[&str]); 27] = [
+const NOT_READ: [(&str, &str, &[&str]); 22] = [
     (
         "evenodd",
         r#"<path id="ring" fill-rule="evenodd" d="M0 0 L5 0 L5 5 Z"/>"#,
@@ -392,14 +392,7 @@ const NOT_READ: [(&str, &str, &[&str]); 27] = [
         r#"<path style="fill-rule:evenodd" d="M0 0 L5 0 L5 5 Z"/>"#,
         &["fill-rule=\"evenodd\""],
     ),
-    ("use", r##"<use href="#a"/>"##, &["<use>", "write the shape out"]),
-    ("text", "<text>hi</text>", &["<text>", "outlines"]),
-    ("style element", "<style>.a{fill:red}</style>", &["<style>", "CSS"]),
-    (
-        "linear gradient",
-        r#"<linearGradient id="g"/>"#,
-        &["<linearGradient id=\"g\">", "gradients"],
-    ),
+    ("text without a font", "<text>hi</text>", &["<text>", "font-family"]),
     (
         "gradient fill",
         r#"<rect width="1" height="1" fill="url(#g)"/>"#,
@@ -410,7 +403,6 @@ const NOT_READ: [(&str, &str, &[&str]); 27] = [
         r#"<rect width="1" height="1" clip-path="url(#c)"/>"#,
         &["clip-path", "clip paths"],
     ),
-    ("clip path element", "<clipPath/>", &["<clipPath>", "clip paths"]),
     (
         "mask",
         r#"<rect width="1" height="1" mask="url(#m)"/>"#,
@@ -430,11 +422,6 @@ const NOT_READ: [(&str, &str, &[&str]); 27] = [
         "hidden",
         r#"<rect width="1" height="1" display="none"/>"#,
         &["display=\"none\"", "delete"],
-    ),
-    (
-        "defs with content",
-        r#"<defs><rect id="a" width="1" height="1"/></defs>"#,
-        &["<defs>", "<rect id=\"a\">"],
     ),
     (
         "group opacity",

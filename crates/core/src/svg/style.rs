@@ -70,7 +70,8 @@ pub(super) fn refusal(declared: &BTreeMap<String, String>) -> Option<String> {
     })
 }
 
-/// The properties named in `attributes` and in the declarations of `style`, the declarations winning, among those
+/// The properties named in `attributes`, in the rules of the `sheet` that apply and in the declarations of `style`, each
+/// winning over the one before, among those
 /// that are read or refused. Others (`data-*`, `isolation`, `shape-rendering`, an editor's own) do not change what is
 /// drawn here and are left out.
 ///
@@ -78,6 +79,7 @@ pub(super) fn refusal(declared: &BTreeMap<String, String>) -> Option<String> {
 /// A declaration of `style` that has no colon, or that sets `transform`.
 pub(super) fn declared<'a>(
     attributes: impl Iterator<Item = (&'a str, &'a str)>,
+    sheet: &[(&str, &str)],
     style: Option<&str>,
 ) -> Result<BTreeMap<String, String>, String> {
     let known = |name: &str| READ.contains(&name) || REFUSED.iter().any(|(refused, _, _)| *refused == name);
@@ -85,6 +87,11 @@ pub(super) fn declared<'a>(
         .filter(|(name, _)| known(name))
         .map(|(name, value)| (name.to_owned(), value.trim().to_owned()))
         .collect();
+    for (name, value) in sheet {
+        if known(name) {
+            found.insert((*name).to_owned(), (*value).to_owned());
+        }
+    }
     for declaration in style
         .unwrap_or_default()
         .split(';')

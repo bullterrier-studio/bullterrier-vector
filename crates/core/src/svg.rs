@@ -1,6 +1,7 @@
 //! `Drawing::from_svg`: an SVG file read into a drawing that keeps its ids, classes and groups as attributes.
 
 mod affine;
+mod css;
 mod doctype;
 mod shapes;
 mod style;
@@ -21,8 +22,31 @@ const NAMESPACE: &str = "http://www.w3.org/2000/svg";
 /// The elements that draw one shape.
 const SHAPES: [&str; 7] = ["path", "rect", "circle", "ellipse", "line", "polyline", "polygon"];
 
-/// The elements that hold no drawing of their own and are skipped with what is inside them.
-const NOT_CONTENT: [&str; 3] = ["title", "desc", "metadata"];
+/// The elements that draw nothing where they stand and are skipped with what is inside them: what describes the
+/// document, and what is only used (by `use`, a paint, a clip or a filter, each of which is read or refused where it is
+/// used, not where it is defined).
+const NOT_CONTENT: [&str; 13] = [
+    "title",
+    "desc",
+    "metadata",
+    "defs",
+    "style",
+    "symbol",
+    "linearGradient",
+    "radialGradient",
+    "pattern",
+    "clipPath",
+    "mask",
+    "filter",
+    "marker",
+];
+
+/// What every element read looks things up in: what the caller gave, the document's sheet and its ids.
+struct Context<'a, 'i> {
+    options: &'a SvgOptions,
+    sheet: css::Sheet,
+    ids: BTreeMap<&'a str, Node<'a, 'i>>,
+}
 
 /// What the caller gives [`Drawing::from_svg_with`] for what an SVG names but does not hold: the colour `currentColor`
 /// stands for and the fonts its `<text>` is set in.
@@ -68,6 +92,8 @@ struct Inherited {
     painting: Painting,
     /// The ids of the groups round it, joined by `/`.
     group: Option<String>,
+    /// The `use` elements it is inside, so that one placing itself is found.
+    placing: Vec<roxmltree::NodeId>,
 }
 
 /// The error of a document with more than `MAX_SVG_ELEMENTS` elements, or more nodes than `MAX_SVG_NODES`.
@@ -96,14 +122,63 @@ fn refuse(node: Node<'_, '_>, message: impl std::fmt::Display) -> Error {
 /// What to do instead, for an element that is not read.
 fn instead(name: &str) -> &'static str {
     match name {
-        "use" => "write the shape out where it is used",
-        "text" => "convert the text to outlines",
-        "style" => "CSS stylesheets are not read: set fill and stroke on each element",
-        "clipPath" | "mask" => "clip paths and masks are not read",
-        "linearGradient" | "radialGradient" | "pattern" => "gradients and patterns are not read: paint with one colour",
         "svg" => "nested svg elements are not read",
-        _ => "only svg, g and the shapes are read",
+        "text" => "convert the text to outlines",
+        _ => "only svg, g, use, text and the shapes are read",
     }
+}
+
+/// The element a `use` places, to be read as if it stood where the `use` is: inside a group named by the `use`'s id,
+/// moved by its `x` and `y`.
+///
+/// # Errors
+/// The `use` has no `href` to an element of this document, places something that is not drawn or itself, or has
+/// opacity (a group's, which fades its content as one picture).
+fn placed<'a, 'i>(
+    node: Node<'a, 'i>,
+    depth: usize,
+    parent: &Inherited,
+    context: &Context<'a, 'i>,
+) -> Result<(Node<'a, 'i>, usize, Inherited), Error> {
+    let link = node
+        .attribute("href")
+        .or_else(|| node.attribute(("http://www.w3.org/1999/xlink", "href")))
+        .ok_or_else(|| refuse(node, "needs href"))?;
+    let target = link
+        .strip_prefix('#')
+        .and_then(|id| context.ids.get(id))
+        .ok_or_else(|| refuse(node, format!("places {link}, which is not an element of this file")))?;
+    let name = target.tag_name().name();
+    if name == "symbol" || NOT_CONTENT.contains(&name) || (name == "svg" && target.parent_element().is_some()) {
+        return Err(refuse(node, format!("places <{name}>, which is not read: place the shapes or a g")));
+    }
+    if parent.placing.contains(&node.id()) {
+        return Err(refuse(node, "places itself, directly or through what it places"));
+    }
+    let (mut inside, opacity) = inherit(node, parent, context)?;
+    if opacity.total_cmp(&1.0).is_ne() {
+        return Err(refuse(
+            node,
+            "has opacity: a group's opacity fades it as one picture, which is not read; set opacity on the shapes",
+        ));
+    }
+    let offset = |name: &str| -> Result<f64, Error> {
+        node.attribute(name).map_or(Ok(0.0), |text| {
+            text.trim_end_matches("px")
+                .parse::<f64>()
+                .ok()
+                .filter(|number| number.is_finite())
+                .ok_or_else(|| refuse(node, format!("has {name}=\"{text}\": it is a number of pixels")))
+        })
+    };
+    inside.ctm = inside.ctm.after(Affine::translate(offset("x")?, offset("y")?));
+    inside.group = match (parent.group.clone(), node.attribute("id").filter(|id| !id.is_empty())) {
+        (Some(outer), Some(id)) => Some(format!("{outer}/{id}")),
+        (None, Some(id)) => Some(id.to_owned()),
+        (outer, None) => outer,
+    };
+    inside.placing.push(node.id());
+    Ok((*target, depth + 1, inside))
 }
 
 impl Drawing {
@@ -171,6 +246,16 @@ impl Drawing {
             other => Error::parameter("svg", format!("is not XML: {other}")),
         })?;
         let root = svg_root(&document)?;
+        let context = Context {
+            options,
+            sheet: css::Sheet::read(root).map_err(|why| Error::parameter("svg", format!("<style> {why}")))?,
+            ids: document
+                .descendants()
+                .filter(Node::is_element)
+                .filter_map(|node| node.attribute("id").map(|id| (id, node)))
+                .rev()
+                .collect(),
+        };
         let Frame {
             left,
             top,
@@ -189,6 +274,7 @@ impl Drawing {
                     ..Painting::default()
                 },
                 group: None,
+                placing: Vec::new(),
             },
         )];
         while let Some((node, depth, parent)) = pending.pop() {
@@ -203,26 +289,15 @@ impl Drawing {
             if node.tag_name().namespace() != Some(NAMESPACE) || NOT_CONTENT.contains(&name) {
                 continue;
             }
-            if name == "defs" {
-                if let Some(content) = node
-                    .children()
-                    .find(|child| child.is_element() && child.tag_name().namespace() == Some(NAMESPACE))
-                {
-                    return Err(refuse(
-                        node,
-                        format!(
-                            "holds {}: definitions are used by <use>, gradients and clip paths, which are not read",
-                            describe(content)
-                        ),
-                    ));
-                }
+            if name == "use" {
+                pending.push(placed(node, depth, &parent, &context)?);
                 continue;
             }
             let is_group = name == "g" || (name == "svg" && depth == 1);
             if !is_group && !SHAPES.contains(&name) && name != "text" {
                 return Err(refuse(node, format!("is not read: {}", instead(name))));
             }
-            let (inherited, opacity) = inherit(node, &parent)?;
+            let (inherited, opacity) = inherit(node, &parent, &context)?;
             if is_group {
                 if opacity.total_cmp(&1.0).is_ne() {
                     return Err(refuse(
@@ -242,7 +317,7 @@ impl Drawing {
                     pending.push((child, depth + 1, inside.clone()));
                 }
             } else if name == "text" {
-                items.extend(text::drawn(node, &inherited, opacity, &options.fonts)?);
+                items.extend(text::drawn(node, &inherited, opacity, &context)?);
             } else {
                 items.push(drawn(node, &inherited, opacity)?);
             }
@@ -340,11 +415,12 @@ fn frame(root: Node<'_, '_>) -> Result<Frame, Error> {
 }
 
 /// What `node` inherits and sets, and its own opacity.
-fn inherit(node: Node<'_, '_>, parent: &Inherited) -> Result<(Inherited, f64), Error> {
+fn inherit(node: Node<'_, '_>, parent: &Inherited, context: &Context<'_, '_>) -> Result<(Inherited, f64), Error> {
     let declared = style::declared(
         node.attributes()
             .filter(|attribute| attribute.namespace().is_none())
             .map(|attribute| (attribute.name(), attribute.value())),
+        &context.sheet.declarations(node),
         node.attribute("style"),
     )
     .map_err(|why| refuse(node, why))?;
@@ -368,6 +444,7 @@ fn inherit(node: Node<'_, '_>, parent: &Inherited) -> Result<(Inherited, f64), E
             ctm: parent.ctm.after(own),
             painting,
             group: parent.group.clone(),
+            placing: parent.placing.clone(),
         },
         opacity,
     ))

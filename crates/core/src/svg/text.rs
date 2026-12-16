@@ -1,10 +1,9 @@
 //! `<text>`: each line of it set in the font the caller gave for its `font-family`, as outlines placed by the element's
 //! matrix, so what is imported is shapes like the rest of the file.
 
-use super::{Inherited, inherit, refuse};
-use crate::{Drawing, Error, Font, Point, Shape, Text, Values, text};
+use super::{Context, Inherited, inherit, refuse};
+use crate::{Drawing, Error, Point, Shape, Text, Values, text};
 use roxmltree::Node;
-use std::collections::BTreeMap;
 
 /// One line to set: where its baseline starts and what it says, with what its element inherits.
 struct Line<'a, 'i> {
@@ -25,17 +24,17 @@ pub(super) fn drawn(
     node: Node<'_, '_>,
     here: &Inherited,
     opacity: f64,
-    fonts: &BTreeMap<String, Font>,
+    context: &Context<'_, '_>,
 ) -> Result<Vec<Drawing>, Error> {
     let mut drawings = Vec::new();
-    for line in lines(node, here, opacity)? {
+    for line in lines(node, here, opacity, context)? {
         let family = line.here.painting.family.as_deref().ok_or_else(|| {
             refuse(line.from, "has no font-family: the text needs one to pick the font that sets it")
         })?;
         let font = family
             .split(',')
             .map(|name| name.trim().trim_matches(['"', '\'']))
-            .find_map(|name| fonts.get(name))
+            .find_map(|name| context.options.fonts.get(name))
             .ok_or_else(|| {
                 refuse(
                     line.from,
@@ -74,7 +73,12 @@ pub(super) fn drawn(
 }
 
 /// The lines of `node`: its own text at its `x` and `y`, or one for each `tspan` at its own.
-fn lines<'a, 'i>(node: Node<'a, 'i>, here: &Inherited, opacity: f64) -> Result<Vec<Line<'a, 'i>>, Error> {
+fn lines<'a, 'i>(
+    node: Node<'a, 'i>,
+    here: &Inherited,
+    opacity: f64,
+    context: &Context<'_, '_>,
+) -> Result<Vec<Line<'a, 'i>>, Error> {
     let position = |from: Node<'_, '_>, fallback: Option<(f64, f64)>| -> Result<(f64, f64), Error> {
         for name in ["dx", "dy", "rotate", "textLength"] {
             if from.has_attribute(name) {
@@ -111,7 +115,7 @@ fn lines<'a, 'i>(node: Node<'a, 'i>, here: &Inherited, opacity: f64) -> Result<V
         if let Some(text) = child.text().filter(|_| child.is_text()) {
             own.push_str(text);
         } else if child.is_element() && child.tag_name().name() == "tspan" {
-            let (inside, inner_opacity) = inherit(child, here)?;
+            let (inside, inner_opacity) = inherit(child, here, context)?;
             lines.push(Line {
                 from: child,
                 at: position(child, (tspans == 1).then_some(at))?,
