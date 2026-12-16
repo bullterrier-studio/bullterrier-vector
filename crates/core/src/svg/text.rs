@@ -29,7 +29,10 @@ pub(super) fn drawn(
     let mut drawings = Vec::new();
     for line in lines(node, here, opacity, context)? {
         let family = line.here.painting.family.as_deref().ok_or_else(|| {
-            refuse(line.from, "has no font-family: the text needs one to pick the font that sets it")
+            refuse(
+                line.from,
+                "has no font-family: the text needs one to pick the font that sets it",
+            )
         })?;
         let font = family
             .split(',')
@@ -41,7 +44,12 @@ pub(super) fn drawn(
                     format!(
                         "is set in font-family \"{family}\", and no font is given for it: give one (SvgOptions::font; \
                          from_svg(text, fonts={{\"{}\": font}}) in Python), or convert the text to outlines",
-                        family.split(',').next().unwrap_or(family).trim().trim_matches(['"', '\''])
+                        family
+                            .split(',')
+                            .next()
+                            .unwrap_or(family)
+                            .trim()
+                            .trim_matches(['"', '\''])
                     ),
                 )
             })?;
@@ -60,8 +68,16 @@ pub(super) fn drawn(
             .filter_map(|glyph| glyph.path().bounds().ok())
             .reduce(|one, other| {
                 let (left, top) = (one.x.min(other.x), one.y.min(other.y));
-                let (right, bottom) = ((one.x + one.width).max(other.x + other.width), (one.y + one.height).max(other.y + other.height));
-                Rect { x: left, y: top, width: right - left, height: bottom - top }
+                let (right, bottom) = (
+                    (one.x + one.width).max(other.x + other.width),
+                    (one.y + one.height).max(other.y + other.height),
+                );
+                Rect {
+                    x: left,
+                    y: top,
+                    width: right - left,
+                    height: bottom - top,
+                }
             });
         for glyph in glyphs {
             let path = glyph
@@ -74,7 +90,14 @@ pub(super) fn drawn(
                 shape.attributes_mut().origin = Some(line.here.ctm.apply(origin));
             }
             super::name(&mut shape, line.from, &line.here);
-            drawings.push(super::painted(&Drawing::from(shape), line.from, &line.here, line.opacity, bounds, context)?);
+            drawings.push(super::painted(
+                &Drawing::from(shape),
+                line.from,
+                &line.here,
+                line.opacity,
+                bounds,
+                context,
+            )?);
         }
     }
     Ok(drawings)
@@ -90,7 +113,10 @@ fn lines<'a, 'i>(
     let position = |from: Node<'_, '_>, fallback: Option<(f64, f64)>| -> Result<(f64, f64), Error> {
         for name in ["dx", "dy", "rotate", "textLength"] {
             if from.has_attribute(name) {
-                return Err(refuse(from, format!("has {name}: letters moved one by one are not read")));
+                return Err(refuse(
+                    from,
+                    format!("has {name}: letters moved one by one are not read"),
+                ));
             }
         }
         let one = |name: &str| -> Result<Option<f64>, Error> {
@@ -103,7 +129,10 @@ fn lines<'a, 'i>(
                         .ok()
                         .filter(|number| number.is_finite())
                         .ok_or_else(|| {
-                            refuse(from, format!("has {name}=\"{value}\": it is one number of pixels, not a list"))
+                            refuse(
+                                from,
+                                format!("has {name}=\"{value}\": it is one number of pixels, not a list"),
+                            )
                         })
                 })
                 .transpose()
@@ -118,7 +147,7 @@ fn lines<'a, 'i>(
     let at = position(node, None)?;
     let mut lines = Vec::new();
     let mut own = String::new();
-    let tspans = node.children().filter(|child| child.is_element()).count();
+    let tspans = node.children().filter(roxmltree::Node::is_element).count();
     for child in node.children() {
         if let Some(text) = child.text().filter(|_| child.is_text()) {
             own.push_str(text);
@@ -127,7 +156,12 @@ fn lines<'a, 'i>(
             lines.push(Line {
                 from: child,
                 at: position(child, (tspans == 1).then_some(at))?,
-                content: collapsed(&child.descendants().filter_map(|d| d.text().filter(|_| d.is_text())).collect::<String>()),
+                content: collapsed(
+                    &child
+                        .descendants()
+                        .filter_map(|d| d.text().filter(|_| d.is_text()))
+                        .collect::<String>(),
+                ),
                 here: inside,
                 opacity: inner_opacity * opacity,
             });

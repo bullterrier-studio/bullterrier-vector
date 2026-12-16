@@ -81,7 +81,10 @@ impl Affine {
             return None;
         }
         // the gradient vector `d` as a covector: the inverse transpose of the linear part, applied to it
-        let (gx, gy) = ((self.d * dx - self.b * dy) / (det * length), (self.a * dy - self.c * dx) / (det * length));
+        let (gx, gy) = (
+            (self.d * dx - self.b * dy) / (det * length),
+            (self.a * dy - self.c * dx) / (det * length),
+        );
         let rate = gx * gx + gy * gy;
         let start = self.apply(from);
         Some((start, Point::new(start.x + gx / rate, start.y + gy / rate)))

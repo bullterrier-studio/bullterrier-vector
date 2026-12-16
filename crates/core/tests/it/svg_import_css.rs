@@ -9,7 +9,7 @@ type Outcome = Result<(), Box<dyn std::error::Error>>;
 
 fn frame(sheet: &str, body: &str) -> String {
     format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 40" width="60" height="40"><style type="text/css">{sheet}</style>{body}</svg>"##
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 40" width="60" height="40"><style type="text/css">{sheet}</style>{body}</svg>"#
     )
 }
 
@@ -25,7 +25,7 @@ fn fills(text: &str) -> Result<Vec<Paint>, Box<dyn std::error::Error>> {
 fn an_illustrator_sheet_of_classes_paints_the_shapes_as_the_file_does() -> Outcome {
     let text = frame(
         "\n\t.st0{fill:#FFFFFF;}\n\t.st1{fill:#69B53F;stroke:#223344;stroke-width:2;}\n\t.st2{fill:#F8F8F8;opacity:0.8}\n",
-        r##"<rect width="60" height="40" class="st0"/><circle cx="20" cy="20" r="12" class="st1"/><rect x="30" y="8" width="20" height="24" class="st2 other"/>"##,
+        r#"<rect width="60" height="40" class="st0"/><circle cx="20" cy="20" r="12" class="st1"/><rect x="30" y="8" width="20" height="24" class="st2 other"/>"#,
     );
     assert!(import_agrees(&text, 180, 120)?.is_close());
     Ok(())
@@ -53,7 +53,7 @@ fn the_cascade_is_inline_style_over_the_sheet_over_an_attribute_and_by_specifici
 
 #[test]
 fn a_sheet_in_defs_and_in_cdata_is_read() -> Outcome {
-    let text = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><defs><style><![CDATA[ .k { fill: #112233 } ]]></style></defs><rect class="k" width="5" height="5"/></svg>"##;
+    let text = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><defs><style><![CDATA[ .k { fill: #112233 } ]]></style></defs><rect class="k" width="5" height="5"/></svg>"#;
     assert_eq!(fills(text)?, vec![Paint::from(Color::parse("#112233")?)]);
     Ok(())
 }
@@ -67,8 +67,11 @@ fn what_a_sheet_says_that_is_not_read_is_refused_naming_it() -> Outcome {
         ("an attribute selector", "[fill", "rect[fill]{fill:#000}"),
         ("a property that is not read", "clip-path", ".a{clip-path:url(#c)}"),
     ] {
-        let (name, message) = parameter_refusal(Drawing::from_svg(&frame(sheet, r#"<rect class="a" width="1" height="1"/>"#)))
-            .map_err(|error| format!("{rule}: {error}"))?;
+        let (name, message) = parameter_refusal(Drawing::from_svg(&frame(
+            sheet,
+            r#"<rect class="a" width="1" height="1"/>"#,
+        )))
+        .map_err(|error| format!("{rule}: {error}"))?;
         assert_eq!(name, "svg", "{rule}");
         assert!(message.contains(mentions), "{rule}: {message:?}");
     }

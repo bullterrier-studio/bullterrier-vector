@@ -25,10 +25,12 @@ pub(super) fn paint(
     opacity: f64,
     context: &Context<'_, '_>,
 ) -> Result<Paint, Error> {
-    let first = *context
-        .ids
-        .get(id)
-        .ok_or_else(|| refuse(node, format!("is painted with url(#{id}), which is not an element of this file")))?;
+    let first = *context.ids.get(id).ok_or_else(|| {
+        refuse(
+            node,
+            format!("is painted with url(#{id}), which is not an element of this file"),
+        )
+    })?;
     let kind = first.tag_name().name();
     if kind != "linearGradient" && kind != "radialGradient" {
         return Err(refuse(
@@ -37,7 +39,6 @@ pub(super) fn paint(
         ));
     }
     let chain = chain(first, node)?;
-    let own = |name: &str| chain.iter().find_map(|link| link.attribute(name));
     // what only a gradient of the same kind passes on
     let geometry = |name: &str| {
         chain
@@ -45,26 +46,16 @@ pub(super) fn paint(
             .filter(|link| link.tag_name().name() == kind)
             .find_map(|link| link.attribute(name))
     };
-    if let Some(spread) = own("spreadMethod").filter(|spread| *spread != "pad") {
-        return Err(refuse(
-            node,
-            format!("is painted with url(#{id}), whose spreadMethod=\"{spread}\" is not read: only pad is"),
-        ));
-    }
-    let on_box = match own("gradientUnits") {
-        None | Some("objectBoundingBox") => true,
-        Some("userSpaceOnUse") => false,
-        Some(other) => {
-            return Err(refuse(node, format!("is painted with url(#{id}) with gradientUnits=\"{other}\"")));
-        }
-    };
+    let on_box = on_box(id, node, &chain)?;
     let number = |name: &str, default: &str| -> Result<f64, Error> {
         let text = geometry(name).unwrap_or(default).trim();
         let (digits, percent) = text.strip_suffix('%').map_or((text, false), |digits| (digits, true));
         if percent && !on_box {
             return Err(refuse(
                 node,
-                format!("is painted with url(#{id}) whose {name}=\"{text}\" is a % of the viewport, which is not read in user space"),
+                format!(
+                    "is painted with url(#{id}) whose {name}=\"{text}\" is a % of the viewport, which is not read in user space"
+                ),
             ));
         }
         let value = digits
@@ -72,22 +63,15 @@ pub(super) fn paint(
             .parse::<f64>()
             .ok()
             .filter(|value| value.is_finite())
-            .ok_or_else(|| refuse(node, format!("is painted with url(#{id}) whose {name}=\"{text}\" is not a number")))?;
+            .ok_or_else(|| {
+                refuse(
+                    node,
+                    format!("is painted with url(#{id}) whose {name}=\"{text}\" is not a number"),
+                )
+            })?;
         Ok(if percent { value / 100.0 } else { value })
     };
-    // the gradient's own transform acts inside its coordinate system, which the box (if any) then places
-    let mut matrix = here.ctm;
-    if on_box {
-        let bounds = bounds.filter(|rect| rect.width > 0.0 && rect.height > 0.0).ok_or_else(|| {
-            refuse(node, format!("is painted with url(#{id}) on its box, and its box has no width or no height"))
-        })?;
-        matrix = matrix.after(Affine::box_of(bounds.x, bounds.y, bounds.width, bounds.height));
-    }
-    if let Some(text) = own("gradientTransform") {
-        matrix = matrix.after(Affine::parse(text).map_err(|why| {
-            refuse(node, format!("is painted with url(#{id}) whose gradientTransform=\"{text}\" {why}"))
-        })?);
-    }
+    let matrix = placement(id, node, here, bounds, on_box, &chain)?;
     let stops = stops(&chain, here, opacity, context)?;
     match stops.as_slice() {
         [] => return Ok(Paint::Color(Color::NONE)),
@@ -118,7 +102,9 @@ pub(super) fn paint(
             if geometry(name).is_some() && number(name, "0")?.total_cmp(&centre).is_ne() {
                 return Err(refuse(
                     node,
-                    format!("is painted with url(#{id}) whose {name} is a focal point away from the centre, which is not read"),
+                    format!(
+                        "is painted with url(#{id}) whose {name} is a focal point away from the centre, which is not read"
+                    ),
                 ));
             }
         }
@@ -151,9 +137,17 @@ fn chain<'a, 'i>(first: Node<'a, 'i>, node: Node<'_, '_>) -> Result<Vec<Node<'a,
             .strip_prefix('#')
             .and_then(|id| first.document().descendants().find(|n| n.attribute("id") == Some(id)))
             .filter(|next| matches!(next.tag_name().name(), "linearGradient" | "radialGradient"))
-            .ok_or_else(|| refuse(node, format!("is painted with a gradient whose href=\"{link}\" is not a gradient of this file")))?;
+            .ok_or_else(|| {
+                refuse(
+                    node,
+                    format!("is painted with a gradient whose href=\"{link}\" is not a gradient of this file"),
+                )
+            })?;
         if links.contains(&next) || links.len() >= MAX_CHAIN {
-            return Err(refuse(node, "is painted with a gradient whose href chain goes back to itself"));
+            return Err(refuse(
+                node,
+                "is painted with a gradient whose href chain goes back to itself",
+            ));
         }
         links.push(next);
     }
@@ -167,10 +161,10 @@ fn stops(
     opacity: f64,
     context: &Context<'_, '_>,
 ) -> Result<Vec<(f64, Color)>, Error> {
-    let Some(holder) = chain
-        .iter()
-        .find(|link| link.children().any(|child| child.is_element() && child.tag_name().name() == "stop"))
-    else {
+    let Some(holder) = chain.iter().find(|link| {
+        link.children()
+            .any(|child| child.is_element() && child.tag_name().name() == "stop")
+    }) else {
         return Ok(Vec::new());
     };
     let mut stops: Vec<(f64, Color)> = Vec::new();
@@ -189,13 +183,75 @@ fn stops(
         let offset = stop.attribute("offset").unwrap_or("0").trim();
         let fraction = offset
             .strip_suffix('%')
-            .map_or_else(|| offset.parse::<f64>(), |percent| percent.parse::<f64>().map(|value| value / 100.0))
+            .map_or_else(
+                || offset.parse::<f64>(),
+                |percent| percent.parse::<f64>().map(|value| value / 100.0),
+            )
             .ok()
             .filter(|value| value.is_finite())
             .ok_or_else(|| refuse(stop, format!("has offset=\"{offset}\": it is a number or a percentage")))?;
         let before = stops.last().map_or(0.0, |&(before, _)| before);
         let colour = style::stop(&declared, here.painting.color).map_err(|why| refuse(stop, why))?;
-        stops.push((fraction.clamp(0.0, 1.0).max(before), style::faded(colour.0, colour.1 * opacity)));
+        stops.push((
+            fraction.clamp(0.0, 1.0).max(before),
+            style::faded(colour.0, colour.1 * opacity),
+        ));
     }
     Ok(stops)
+}
+
+/// Whether the gradient is on the bounding box of what it paints (the default) and not in user space.
+fn on_box(id: &str, node: Node<'_, '_>, chain: &[Node<'_, '_>]) -> Result<bool, Error> {
+    let own = |name: &str| chain.iter().find_map(|link| link.attribute(name));
+    if let Some(spread) = own("spreadMethod").filter(|spread| *spread != "pad") {
+        return Err(refuse(
+            node,
+            format!("is painted with url(#{id}), whose spreadMethod=\"{spread}\" is not read: only pad is"),
+        ));
+    }
+    Ok(match own("gradientUnits") {
+        None | Some("objectBoundingBox") => true,
+        Some("userSpaceOnUse") => false,
+        Some(other) => {
+            return Err(refuse(
+                node,
+                format!("is painted with url(#{id}) with gradientUnits=\"{other}\""),
+            ));
+        }
+    })
+}
+
+/// The matrix from the gradient's own coordinates to the design frame: the box (if any) and `gradientTransform`
+/// inside the transform of the element painted.
+fn placement(
+    id: &str,
+    node: Node<'_, '_>,
+    here: &Inherited,
+    bounds: Option<Rect>,
+    on_box: bool,
+    chain: &[Node<'_, '_>],
+) -> Result<Affine, Error> {
+    let own = |name: &str| chain.iter().find_map(|link| link.attribute(name));
+    // the gradient's own transform acts inside its coordinate system, which the box (if any) then places
+    let mut matrix = here.ctm;
+    if on_box {
+        let bounds = bounds
+            .filter(|rect| rect.width > 0.0 && rect.height > 0.0)
+            .ok_or_else(|| {
+                refuse(
+                    node,
+                    format!("is painted with url(#{id}) on its box, and its box has no width or no height"),
+                )
+            })?;
+        matrix = matrix.after(Affine::box_of(bounds.x, bounds.y, bounds.width, bounds.height));
+    }
+    if let Some(text) = own("gradientTransform") {
+        matrix = matrix.after(Affine::parse(text).map_err(|why| {
+            refuse(
+                node,
+                format!("is painted with url(#{id}) whose gradientTransform=\"{text}\" {why}"),
+            )
+        })?);
+    }
+    Ok(matrix)
 }

@@ -4,12 +4,13 @@
 use crate::common::parameter_refusal;
 use crate::common::svg_oracle::import_agrees;
 use bullterrier_vector::{Drawing, Select, Values};
+use std::fmt::Write;
 
 type Outcome = Result<(), Box<dyn std::error::Error>>;
 
 fn frame(body: &str) -> String {
     format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 60 40" width="60" height="40">{body}</svg>"##
+        r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 60 40" width="60" height="40">{body}</svg>"#
     )
 }
 
@@ -42,7 +43,7 @@ fn a_use_of_a_group_and_the_older_xlink_href_work_and_uses_nest() -> Outcome {
 #[test]
 fn what_is_in_defs_is_not_drawn_by_itself() -> Outcome {
     let drawing = Drawing::from_svg(&frame(
-        r##"<defs><rect id="r" width="10" height="6"/></defs><rect width="3" height="3"/>"##,
+        r#"<defs><rect id="r" width="10" height="6"/></defs><rect width="3" height="3"/>"#,
     ))?;
     assert_eq!(drawing.shapes(&Values::new())?.len(), 1);
     Ok(())
@@ -53,10 +54,17 @@ fn a_use_is_a_group_named_by_its_id_so_each_placement_is_selected_by_name() -> O
     let logo = Drawing::from_svg(&frame(
         r##"<defs><rect id="r" width="10" height="6"/></defs><g id="eyes"><use id="left" href="#r" x="2" y="2"/><use id="right" href="#r" x="20" y="2"/></g>"##,
     ))?;
-    let left = logo.only(Select::new().attribute("group", "eyes/left")).shapes(&Values::new())?;
+    let left = logo
+        .only(Select::new().attribute("group", "eyes/left"))
+        .shapes(&Values::new())?;
     assert_eq!(left.len(), 1);
     assert!((left[0].path().bounds()?.x - 2.0).abs() < 1e-9);
-    assert_eq!(logo.only(Select::new().attribute("id", "r")).shapes(&Values::new())?.len(), 2);
+    assert_eq!(
+        logo.only(Select::new().attribute("id", "r"))
+            .shapes(&Values::new())?
+            .len(),
+        2
+    );
     Ok(())
 }
 
@@ -70,8 +78,12 @@ fn a_use_that_cannot_be_placed_is_refused_naming_why() -> Outcome {
             r##"<g id="a"><use href="#b"/></g><g id="b"><use href="#a"/></g><use href="#a"/>"##,
         ),
         ("a missing target", "#nope", r##"<use href="#nope"/>"##),
-        ("a file outside", "other.svg", r##"<use href="other.svg#a"/>"##),
-        ("a symbol", "symbol", r##"<symbol id="s"><rect width="3" height="3"/></symbol><use href="#s"/>"##),
+        ("a file outside", "other.svg", r#"<use href="other.svg#a"/>"#),
+        (
+            "a symbol",
+            "symbol",
+            r##"<symbol id="s"><rect width="3" height="3"/></symbol><use href="#s"/>"##,
+        ),
     ] {
         let (name, message) =
             parameter_refusal(Drawing::from_svg(&frame(body))).map_err(|error| format!("{rule}: {error}"))?;
@@ -83,14 +95,15 @@ fn a_use_that_cannot_be_placed_is_refused_naming_why() -> Outcome {
 
 #[test]
 fn a_chain_of_uses_that_doubles_at_each_step_is_refused_by_the_element_limit() -> Outcome {
-    let mut body = String::from(r##"<defs><rect id="u0" width="1" height="1"/>"##);
+    let mut groups = String::new();
     for step in 1..=30 {
-        body += &format!(
-            r##"<g id="u{step}"><use href="#u{previous}"/><use href="#u{previous}"/></g>"##,
-            previous = step - 1
-        );
+        let previous = step - 1;
+        write!(
+            groups,
+            r##"<g id="u{step}"><use href="#u{previous}"/><use href="#u{previous}"/></g>"##
+        )?;
     }
-    body += r##"</defs><use href="#u30"/>"##;
+    let body = format!(r##"<defs><rect id="u0" width="1" height="1"/>{groups}</defs><use href="#u30"/>"##);
     let (_, message) = parameter_refusal(Drawing::from_svg(&frame(&body)))?;
     assert!(message.contains("MAX_SVG_ELEMENTS"), "{message:?}");
     Ok(())
@@ -109,7 +122,10 @@ fn an_opacity_on_a_use_or_a_group_that_draws_one_shape_fades_that_shape() -> Out
 #[test]
 fn an_opacity_on_a_group_of_several_shapes_is_refused_since_it_fades_them_as_one_picture() -> Outcome {
     for (rule, body) in [
-        ("two shapes", r#"<g opacity=".5"><rect width="3" height="3"/><rect x="2" width="3" height="3"/></g>"#),
+        (
+            "two shapes",
+            r#"<g opacity=".5"><rect width="3" height="3"/><rect x="2" width="3" height="3"/></g>"#,
+        ),
         (
             "a use of a group",
             r##"<defs><g id="g"><rect width="3" height="3"/><rect x="2" width="3" height="3"/></g></defs><use href="#g" opacity=".5"/>"##,
@@ -118,7 +134,10 @@ fn an_opacity_on_a_group_of_several_shapes_is_refused_since_it_fades_them_as_one
         let (name, message) =
             parameter_refusal(Drawing::from_svg(&frame(body))).map_err(|error| format!("{rule}: {error}"))?;
         assert_eq!(name, "svg", "{rule}");
-        assert!(message.contains("opacity") && message.contains("one picture"), "{rule}: {message:?}");
+        assert!(
+            message.contains("opacity") && message.contains("one picture"),
+            "{rule}: {message:?}"
+        );
     }
     Ok(())
 }

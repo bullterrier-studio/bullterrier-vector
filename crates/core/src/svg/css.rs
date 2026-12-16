@@ -58,7 +58,10 @@ impl Sheet {
             .descendants()
             .filter(|node| node.is_element() && node.tag_name().name() == "style")
         {
-            if let Some(kind) = style.attribute("type").filter(|kind| !kind.is_empty() && *kind != "text/css") {
+            if let Some(kind) = style
+                .attribute("type")
+                .filter(|kind| !kind.is_empty() && *kind != "text/css")
+            {
                 return Err(format!("has type=\"{kind}\": only text/css is read"));
             }
             let css: String = style.children().filter_map(|child| child.text()).collect();
@@ -86,7 +89,10 @@ impl Sheet {
                     let (name, value) = declaration
                         .split_once(':')
                         .ok_or_else(|| format!("has a declaration without a colon: {declaration:?}"))?;
-                    Ok((name.trim().to_owned(), value.trim().trim_end_matches("!important").trim().to_owned()))
+                    Ok((
+                        name.trim().to_owned(),
+                        value.trim().trim_end_matches("!important").trim().to_owned(),
+                    ))
                 })
                 .collect::<Result<Vec<_>, String>>()?;
             for selector in prelude.split(',').map(str::trim) {
@@ -117,7 +123,11 @@ impl Sheet {
         found.sort_by_key(|(weight, order, _)| (*weight, *order));
         found
             .into_iter()
-            .flat_map(|(_, _, rule)| rule.declarations.iter().map(|(name, value)| (name.as_str(), value.as_str())))
+            .flat_map(|(_, _, rule)| {
+                rule.declarations
+                    .iter()
+                    .map(|(name, value)| (name.as_str(), value.as_str()))
+            })
             .collect()
     }
 }

@@ -56,14 +56,21 @@ struct Context<'a, 'i> {
 impl Context<'_, '_> {
     /// `path` as `here` fills it: under the even-odd rule, the region that rule leaves (see [`Path::even_odd`]).
     fn filled(&self, path: Path, node: Node<'_, '_>, here: &Inherited) -> Result<Path, Error> {
-        if !(if here.in_clip { here.painting.clip_even_odd } else { here.painting.even_odd }) {
+        if !(if here.in_clip {
+            here.painting.clip_even_odd
+        } else {
+            here.painting.even_odd
+        }) {
             return Ok(path);
         }
         path.even_odd(EVEN_ODD_TOLERANCE, &mut |count| {
             let spent = self.segments.get().saturating_add(count);
             self.segments.set(spent);
             if spent > MAX_SEGMENTS {
-                return Err(refuse(node, format!("has more than MAX_SEGMENTS {MAX_SEGMENTS} segments under fill-rule=\"evenodd\"")));
+                return Err(refuse(
+                    node,
+                    format!("has more than MAX_SEGMENTS {MAX_SEGMENTS} segments under fill-rule=\"evenodd\""),
+                ));
             }
             Ok(())
         })
@@ -190,7 +197,10 @@ fn placed<'a, 'i>(
         .ok_or_else(|| refuse(node, format!("places {link}, which is not an element of this file")))?;
     let name = target.tag_name().name();
     if name == "symbol" || NOT_CONTENT.contains(&name) || (name == "svg" && target.parent_element().is_some()) {
-        return Err(refuse(node, format!("places <{name}>, which is not read: place the shapes or a g")));
+        return Err(refuse(
+            node,
+            format!("places <{name}>, which is not read: place the shapes or a g"),
+        ));
     }
     if parent.placing.contains(&node.id()) {
         return Err(refuse(node, "places itself, directly or through what it places"));
@@ -334,7 +344,6 @@ impl Drawing {
     }
 }
 
-
 /// The drawings of the elements `pending` (an element, its depth and what it inherits) and everything inside them, in
 /// document order.
 fn walk<'a, 'i>(
@@ -411,10 +420,13 @@ fn drawn_shapes(node: Node<'_, '_>, context: &Context<'_, '_>) -> usize {
         }
         match name {
             _ if NOT_CONTENT.contains(&name) => {}
-            "use" => pending.extend(next.attribute("href").or_else(|| next.attribute(("http://www.w3.org/1999/xlink", "href")))
-                .and_then(|link| link.strip_prefix('#'))
-                .and_then(|id| context.ids.get(id))
-                .copied()),
+            "use" => pending.extend(
+                next.attribute("href")
+                    .or_else(|| next.attribute(("http://www.w3.org/1999/xlink", "href")))
+                    .and_then(|link| link.strip_prefix('#'))
+                    .and_then(|id| context.ids.get(id))
+                    .copied(),
+            ),
             "g" | "svg" => pending.extend(next.children().filter(Node::is_element)),
             _ => found += 1,
         }
@@ -561,26 +573,48 @@ fn clip_regions(
     context: &Context<'_, '_>,
 ) -> Result<Vec<Arc<Drawing>>, Error> {
     let id = style::reference(value).ok_or_else(|| {
-        refuse(node, format!("has clip-path=\"{value}\": a clip is url(#id) of a clipPath of this file"))
+        refuse(
+            node,
+            format!("has clip-path=\"{value}\": a clip is url(#id) of a clipPath of this file"),
+        )
     })?;
-    let clip = *context
-        .ids
-        .get(id)
-        .ok_or_else(|| refuse(node, format!("has clip-path=\"{value}\", which is not an element of this file")))?;
+    let clip = *context.ids.get(id).ok_or_else(|| {
+        refuse(
+            node,
+            format!("has clip-path=\"{value}\", which is not an element of this file"),
+        )
+    })?;
     if clip.tag_name().name() != "clipPath" {
         return Err(refuse(
             node,
-            format!("has clip-path=\"{value}\", a <{}>: only a clipPath clips", clip.tag_name().name()),
+            format!(
+                "has clip-path=\"{value}\", a <{}>: only a clipPath clips",
+                clip.tag_name().name()
+            ),
         ));
     }
-    if let Some(units) = clip.attribute("clipPathUnits").filter(|units| *units != "userSpaceOnUse") {
-        return Err(refuse(node, format!("is clipped by a clipPath with clipPathUnits=\"{units}\", which is not read: only userSpaceOnUse is")));
+    if let Some(units) = clip
+        .attribute("clipPathUnits")
+        .filter(|units| *units != "userSpaceOnUse")
+    {
+        return Err(refuse(
+            node,
+            format!(
+                "is clipped by a clipPath with clipPathUnits=\"{units}\", which is not read: only userSpaceOnUse is"
+            ),
+        ));
     }
     if here.placing.contains(&clip.id()) {
-        return Err(refuse(node, format!("is clipped by {} which clips itself", describe(clip))));
+        return Err(refuse(
+            node,
+            format!("is clipped by {} which clips itself", describe(clip)),
+        ));
     }
     if here.clip_depth >= MAX_CLIP_NESTING {
-        return Err(refuse(node, format!("is inside more than MAX_CLIP_NESTING {MAX_CLIP_NESTING} clip paths")));
+        return Err(refuse(
+            node,
+            format!("is inside more than MAX_CLIP_NESTING {MAX_CLIP_NESTING} clip paths"),
+        ));
     }
     // the region is made where the clipped element stands, alone: what clips that element does not cut the clip
     let mut base = here.clone();
@@ -603,12 +637,7 @@ fn clip_regions(
 }
 
 /// The drawing of the shape element `node`.
-fn drawn(
-    node: Node<'_, '_>,
-    here: &Inherited,
-    opacity: f64,
-    context: &Context<'_, '_>,
-) -> Result<Drawing, Error> {
+fn drawn(node: Node<'_, '_>, here: &Inherited, opacity: f64, context: &Context<'_, '_>) -> Result<Drawing, Error> {
     let path = shapes::outline(node).map_err(|failure| match failure {
         Failure::Message(why) => refuse(node, why),
         Failure::Path(error) => refuse(node, error.reason()),

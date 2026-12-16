@@ -442,20 +442,23 @@ fn a_branch_with_the_most_forks_its_bound_allows_is_grown_written_and_read_on_th
 }
 
 #[test]
-fn an_svg_of_clip_paths_clipped_by_clip_paths_is_read_to_the_most_and_refused_past_it_on_the_smallest_stack() -> Outcome {
+fn an_svg_of_clip_paths_clipped_by_clip_paths_is_read_to_the_most_and_refused_past_it_on_the_smallest_stack() -> Outcome
+{
     let handle = std::thread::Builder::new().stack_size(SMALLEST_STACK).spawn(|| {
         let run = || -> Outcome {
             // `clips` clip paths, each clipped by the one before it, and a shape cut by the last
             let chained = |clips: usize| {
-                let mut paths = String::from(r#"<clipPath id="c0"><rect width="9" height="9"/></clipPath>"#);
-                for at in 1..clips {
-                    paths += &format!(
-                        r#"<clipPath id="c{at}" clip-path="url(#c{})"><rect width="9" height="9"/></clipPath>"#,
-                        at - 1
-                    );
-                }
+                let paths: String = (0..clips)
+                    .map(|at| match at {
+                        0 => r#"<clipPath id="c0"><rect width="9" height="9"/></clipPath>"#.to_owned(),
+                        _ => format!(
+                            r#"<clipPath id="c{at}" clip-path="url(#c{})"><rect width="9" height="9"/></clipPath>"#,
+                            at - 1
+                        ),
+                    })
+                    .collect();
                 format!(
-                    r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><defs>{paths}</defs><rect width="9" height="9" clip-path="url(#c{})"/></svg>"##,
+                    r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><defs>{paths}</defs><rect width="9" height="9" clip-path="url(#c{})"/></svg>"#,
                     clips - 1
                 )
             };

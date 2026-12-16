@@ -21,7 +21,9 @@ pub(super) fn check_entities(text: &str) -> Result<(), Error> {
     for (at, _) in text.match_indices("<!ENTITY") {
         let mut rest = text[at + "<!ENTITY".len()..].trim_start();
         if rest.starts_with('%') {
-            return Err(refuse("declares a parameter entity (<!ENTITY %), which is not read".to_owned()));
+            return Err(refuse(
+                "declares a parameter entity (<!ENTITY %), which is not read".to_owned(),
+            ));
         }
         let name_end = rest.find(char::is_whitespace).unwrap_or(rest.len());
         let name = &rest[..name_end];
@@ -33,7 +35,9 @@ pub(super) fn check_entities(text: &str) -> Result<(), Error> {
         };
         let value = &rest[1..];
         let Some(value_end) = value.find(quote) else {
-            return Err(refuse(format!("declares the entity {name} with a value that is never closed")));
+            return Err(refuse(format!(
+                "declares the entity {name} with a value that is never closed"
+            )));
         };
         let value = &value[..value_end];
         if value.contains('&') {

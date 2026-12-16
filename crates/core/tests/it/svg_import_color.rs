@@ -20,7 +20,11 @@ fn current_color_is_the_colour_the_caller_passes() -> Outcome {
     let options = SvgOptions::new().color(Color::parse("#cc2200")?);
     let ours = Drawing::from_svg_with(&source, &options)?;
     let theirs = Drawing::from_svg(&file_with_color)?;
-    for (a, b) in ours.shapes(&Values::new())?.iter().zip(theirs.shapes(&Values::new())?.iter()) {
+    for (a, b) in ours
+        .shapes(&Values::new())?
+        .iter()
+        .zip(theirs.shapes(&Values::new())?.iter())
+    {
         assert_eq!(a.style().fill(), b.style().fill());
         assert_eq!(a.style().stroke(), b.style().stroke());
     }
@@ -42,7 +46,10 @@ fn a_color_the_file_sets_wins_over_the_one_passed_and_goes_down_groups() -> Outc
     assert_eq!(shapes[1].style().fill(), &Paint::from(Color::parse("#112233")?));
     // a file's own colour needs nothing passed
     let own = Drawing::from_svg(&text.replace("<rect x=\"22\"", "<rect color=\"#ff0000\" x=\"22\""))?;
-    assert_eq!(own.shapes(&Values::new())?[1].style().fill(), &Paint::from(Color::parse("#ff0000")?));
+    assert_eq!(
+        own.shapes(&Values::new())?[1].style().fill(),
+        &Paint::from(Color::parse("#ff0000")?)
+    );
     Ok(())
 }
 

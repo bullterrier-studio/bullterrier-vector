@@ -115,7 +115,14 @@ pub(crate) fn import_agrees(
     width: usize,
     height: usize,
 ) -> Result<Agreement, Box<dyn std::error::Error>> {
-    import_agrees_with(source, source, &SvgOptions::new(), &usvg::Options::default(), width, height)
+    import_agrees_with(
+        source,
+        source,
+        &SvgOptions::new(),
+        &usvg::Options::default(),
+        width,
+        height,
+    )
 }
 
 /// [`import_agrees`] for an import of `source` given `options`, where `resvg` draws `file` (the same picture, with what

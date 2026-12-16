@@ -66,12 +66,19 @@ fn the_first_family_of_a_list_that_the_caller_gave_is_used() -> Outcome {
 fn text_keeps_its_id_so_it_is_selected_by_name() -> Outcome {
     let (_, family) = renderer()?;
     let text = frame(&format!(
-        r##"<rect id="plate" x="1" y="1" width="20" height="20"/><text id="word" x="8" y="40" font-family="{family}" font-size="30">Fi</text>"##
+        r#"<rect id="plate" x="1" y="1" width="20" height="20"/><text id="word" x="8" y="40" font-family="{family}" font-size="30">Fi</text>"#
     ));
     let logo = Drawing::from_svg_with(&text, &SvgOptions::new().font(&family, &fraunces()?))?;
-    let word = logo.only(Select::new().attribute("id", "word")).shapes(&Values::new())?;
-    assert!(!word.is_empty());
-    assert_eq!(logo.only(Select::new().attribute("id", "plate")).shapes(&Values::new())?.len(), 1);
+    let word = logo
+        .only(Select::new().attribute("id", "word"))
+        .shapes(&Values::new())?;
+    assert_ne!(word, [] as [bullterrier_vector::Shape; 0]);
+    assert_eq!(
+        logo.only(Select::new().attribute("id", "plate"))
+            .shapes(&Values::new())?
+            .len(),
+        1
+    );
     Ok(())
 }
 
@@ -87,7 +94,10 @@ fn text_with_no_font_for_its_family_is_refused_naming_the_family() -> Outcome {
     ] {
         let (name, message) = parameter_refusal(outcome).map_err(|error| format!("{rule}: {error}"))?;
         assert_eq!(name, "svg", "{rule}");
-        assert!(message.contains("Figtree") && message.contains("font"), "{rule}: {message:?}");
+        assert!(
+            message.contains("Figtree") && message.contains("font"),
+            "{rule}: {message:?}"
+        );
     }
     Ok(())
 }
@@ -96,14 +106,26 @@ fn text_with_no_font_for_its_family_is_refused_naming_the_family() -> Outcome {
 fn text_that_cannot_be_placed_is_refused_not_misplaced() -> Outcome {
     let options = SvgOptions::new().font("F", &fraunces()?);
     for (rule, mentions, body) in [
-        ("letter spacing", "letter-spacing", r#"<text x="1" y="9" font-family="F" font-size="9" letter-spacing="2">A</text>"#),
-        ("a list of x", "x=", r#"<text x="1 5 9" y="9" font-family="F" font-size="9">AVe</text>"#),
+        (
+            "letter spacing",
+            "letter-spacing",
+            r#"<text x="1" y="9" font-family="F" font-size="9" letter-spacing="2">A</text>"#,
+        ),
+        (
+            "a list of x",
+            "x=",
+            r#"<text x="1 5 9" y="9" font-family="F" font-size="9">AVe</text>"#,
+        ),
         (
             "a tspan that continues the line",
             "tspan",
             r#"<text x="1" y="9" font-family="F" font-size="9">A<tspan>V</tspan></text>"#,
         ),
-        ("text on a path", "textPath", r##"<text font-family="F" font-size="9"><textPath href="#p">A</textPath></text>"##),
+        (
+            "text on a path",
+            "textPath",
+            r##"<text font-family="F" font-size="9"><textPath href="#p">A</textPath></text>"##,
+        ),
     ] {
         let (name, message) = parameter_refusal(Drawing::from_svg_with(&frame(body), &options))
             .map_err(|error| format!("{rule}: {error}"))?;

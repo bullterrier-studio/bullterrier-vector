@@ -53,11 +53,31 @@ const REFUSED: [(&str, &[&str], &str); 19] = [
         "hidden elements are not read: delete them",
     ),
     ("visibility", &["visible"], "hidden elements are not read: delete them"),
-    ("letter-spacing", &["normal", "0"], "spaced letters are not read: set the text without spacing"),
-    ("word-spacing", &["normal", "0"], "spaced words are not read: set the text without spacing"),
-    ("text-decoration", &["none"], "underlines and strikes are not read: draw them as shapes"),
-    ("dominant-baseline", &["auto", "alphabetic"], "only the alphabetic baseline is read"),
-    ("alignment-baseline", &["auto", "baseline", "alphabetic"], "only the alphabetic baseline is read"),
+    (
+        "letter-spacing",
+        &["normal", "0"],
+        "spaced letters are not read: set the text without spacing",
+    ),
+    (
+        "word-spacing",
+        &["normal", "0"],
+        "spaced words are not read: set the text without spacing",
+    ),
+    (
+        "text-decoration",
+        &["none"],
+        "underlines and strikes are not read: draw them as shapes",
+    ),
+    (
+        "dominant-baseline",
+        &["auto", "alphabetic"],
+        "only the alphabetic baseline is read",
+    ),
+    (
+        "alignment-baseline",
+        &["auto", "baseline", "alphabetic"],
+        "only the alphabetic baseline is read",
+    ),
     ("baseline-shift", &["baseline", "0"], "a shifted baseline is not read"),
 ];
 
@@ -329,7 +349,9 @@ fn colour(name: &str, value: &str, current: Option<Color>) -> Result<Color, Stri
         });
     }
     if value.starts_with("url(") {
-        return Err(format!("has {name}=\"{value}\": only fill and stroke are painted with a gradient"));
+        return Err(format!(
+            "has {name}=\"{value}\": only fill and stroke are painted with a gradient"
+        ));
     }
     if let Some(color) = named(value) {
         return Ok(color);

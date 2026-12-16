@@ -11,7 +11,7 @@ type Outcome = Result<(), Box<dyn std::error::Error>>;
 
 fn frame(body: &str) -> String {
     format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 60 40" width="60" height="40" fill="none">{body}</svg>"##
+        r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 60 40" width="60" height="40" fill="none">{body}</svg>"#
     )
 }
 
@@ -59,26 +59,30 @@ fn clip_rule_evenodd_leaves_a_hole() -> Outcome {
 #[test]
 fn a_clip_that_cannot_be_read_is_refused_naming_why() -> Outcome {
     for (rule, mentions, body) in [
-        ("a missing clip", "#nope", r##"<rect width="9" height="9" clip-path="url(#nope)"/>"##),
+        (
+            "a missing clip",
+            "#nope",
+            r#"<rect width="9" height="9" clip-path="url(#nope)"/>"#,
+        ),
         (
             "units on the box",
             "clipPathUnits",
-            r##"<clipPath id="c" clipPathUnits="objectBoundingBox"><rect width=".5" height=".5"/></clipPath><rect width="9" height="9" clip-path="url(#c)"/>"##,
+            r#"<clipPath id="c" clipPathUnits="objectBoundingBox"><rect width=".5" height=".5"/></clipPath><rect width="9" height="9" clip-path="url(#c)"/>"#,
         ),
         (
             "an element that is not a clip path",
             "linearGradient",
-            r##"<linearGradient id="c"/><rect width="9" height="9" clip-path="url(#c)"/>"##,
+            r#"<linearGradient id="c"/><rect width="9" height="9" clip-path="url(#c)"/>"#,
         ),
         (
             "a clip that clips itself in a circle",
             "itself",
-            r##"<clipPath id="c" clip-path="url(#c)"><rect width="5" height="5"/></clipPath><rect width="9" height="9" clip-path="url(#c)"/>"##,
+            r#"<clipPath id="c" clip-path="url(#c)"><rect width="5" height="5"/></clipPath><rect width="9" height="9" clip-path="url(#c)"/>"#,
         ),
         (
             "a mask, which is still not read",
             "mask",
-            r##"<rect width="9" height="9" mask="url(#m)"/>"##,
+            r#"<rect width="9" height="9" mask="url(#m)"/>"#,
         ),
     ] {
         let (name, message) =

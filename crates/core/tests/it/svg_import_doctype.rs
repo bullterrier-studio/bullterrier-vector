@@ -31,13 +31,13 @@ fn an_illustrator_header_with_a_public_doctype_imports_and_looks_as_the_file_doe
 #[test]
 fn entities_that_hold_text_are_expanded_where_they_are_used() -> Outcome {
     let declared = format!(
-        r##"{XML}<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd" [
+        r#"{XML}<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd" [
     <!ENTITY st0 "fill:#cc2200;">
     <!ENTITY st1 'opacity:.5;fill:#003366;'>
-]>{OPEN}<rect x="2" y="2" width="20" height="20" style="&st0;"/><rect x="14" y="14" width="22" height="22" style="&st1;"/></svg>"##
+]>{OPEN}<rect x="2" y="2" width="20" height="20" style="&st0;"/><rect x="14" y="14" width="22" height="22" style="&st1;"/></svg>"#
     );
     let spelled = format!(
-        r##"{XML}{OPEN}<rect x="2" y="2" width="20" height="20" style="fill:#cc2200;"/><rect x="14" y="14" width="22" height="22" style="opacity:.5;fill:#003366;"/></svg>"##
+        r#"{XML}{OPEN}<rect x="2" y="2" width="20" height="20" style="fill:#cc2200;"/><rect x="14" y="14" width="22" height="22" style="opacity:.5;fill:#003366;"/></svg>"#
     );
     assert_eq!(fills(&declared)?, fills(&spelled)?);
     assert!(import_agrees(&declared, 80, 80)?.is_close());
@@ -66,7 +66,8 @@ fn entities_that_could_expand_past_the_document_limit_are_refused_before_they_ar
             format!(r#"<!DOCTYPE svg [<!ENTITY % p "x">]>{OPEN}</svg>"#),
         ),
     ] {
-        let (name, message) = parameter_refusal(Drawing::from_svg(&text)).map_err(|error| format!("{rule}: {error}"))?;
+        let (name, message) =
+            parameter_refusal(Drawing::from_svg(&text)).map_err(|error| format!("{rule}: {error}"))?;
         assert_eq!(name, "svg", "{rule}");
         assert!(message.contains("entit"), "{rule}: {message:?}");
     }

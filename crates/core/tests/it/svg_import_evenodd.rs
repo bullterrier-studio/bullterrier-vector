@@ -9,9 +9,7 @@ use bullterrier_vector::{Drawing, Path, Point, Values};
 type Outcome = Result<(), Box<dyn std::error::Error>>;
 
 fn frame(body: &str) -> String {
-    format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 40" width="60" height="40">{body}</svg>"##
-    )
+    format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 40" width="60" height="40">{body}</svg>"#)
 }
 
 fn agrees(body: &str) -> Outcome {
@@ -45,7 +43,9 @@ fn a_contour_inside_a_hole_fills_again_and_a_crossing_one_leaves_a_hole_where_it
         r##"<path fill-rule="evenodd" fill="#cc2200" d="{RING} M20 16 L24 20 L20 24 L16 20 Z"/>
         <path fill-rule="evenodd" fill="#003366" d="M44 4 L56 36 L38 14 L50 14 L32 36 Z" transform="translate(4 0) scale(.8)"/>"##
     ))?;
-    let nested = path_of(&format!(r#"<path fill-rule="evenodd" d="{RING} M20 16 L24 20 L20 24 L16 20 Z"/>"#))?;
+    let nested = path_of(&format!(
+        r#"<path fill-rule="evenodd" d="{RING} M20 16 L24 20 L20 24 L16 20 Z"/>"#
+    ))?;
     assert!(nested.contains(Point::new(20.0, 20.0))? && !nested.contains(Point::new(20.0, 14.0))?);
     Ok(())
 }
@@ -65,14 +65,22 @@ fn the_rule_comes_from_an_attribute_a_style_or_a_group_and_a_plain_shape_is_unch
 #[test]
 fn a_path_the_two_rules_fill_alike_keeps_its_curves() -> Outcome {
     let curve = r#"d="M10 10 C30 0 40 20 30 30 C20 40 0 30 10 10 Z""#;
-    assert_eq!(path_of(&format!(r#"<path {curve} fill-rule="evenodd"/>"#))?, path_of(&format!("<path {curve}/>"))?);
+    assert_eq!(
+        path_of(&format!(r#"<path {curve} fill-rule="evenodd"/>"#))?,
+        path_of(&format!("<path {curve}/>"))?
+    );
     Ok(())
 }
 
 #[test]
 fn a_rule_that_is_neither_is_refused_naming_it() -> Outcome {
-    let (name, message) = parameter_refusal(Drawing::from_svg(&frame(&format!(r#"<path d="{RING}" fill-rule="both"/>"#))))?;
+    let (name, message) = parameter_refusal(Drawing::from_svg(&frame(&format!(
+        r#"<path d="{RING}" fill-rule="both"/>"#
+    ))))?;
     assert_eq!(name, "svg");
-    assert!(message.contains("fill-rule=\"both\"") && message.contains("evenodd"), "{message:?}");
+    assert!(
+        message.contains("fill-rule=\"both\"") && message.contains("evenodd"),
+        "{message:?}"
+    );
     Ok(())
 }
