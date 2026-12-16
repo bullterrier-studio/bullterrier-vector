@@ -8,7 +8,7 @@ use crate::inputs::{By, Item, Pair};
 use crate::mesh::PyMesh;
 use crate::select::selection;
 use crate::shape::{PaintArg, PyShape};
-use crate::text::{bytes_of, entries};
+use crate::text::{PyFont, bytes_of, entries};
 use crate::trace::{Levels, colors, trace_of, whole};
 use crate::{DEFAULT_MITER_LIMIT, DEFAULT_TOLERANCE, Frame, Pt, PyPath, PyRect, exception, raised};
 use bullterrier_vector as vector;
@@ -809,8 +809,27 @@ impl PyDrawing {
     /// elements and `<?xml-stylesheet?>`, a `transform` in `style`, nested `svg`,
     /// `opacity` on a `g`, colour names and `rgb()`, units other than pixels, a stroke under a transform that
     /// stretches one way. Past 20,000 elements or 128 levels of nesting it raises too.
+    ///
+    /// `color` is what `currentColor` means where the file sets no `color` of its own, and `fonts` maps a
+    /// `font-family` name to the `Font` its `<text>` is set in (as outlines); `<text>` with no font for its family and
+    /// `currentColor` with no colour raise a `ParameterError` naming what to give.
     #[staticmethod]
-    fn from_svg(py: Python<'_>, text: &Bound<'_, PyString>) -> PyResult<Self> {
+    #[pyo3(signature = (text, *, color=None, fonts=None))]
+    fn from_svg(
+        py: Python<'_>,
+        text: &Bound<'_, PyString>,
+        color: Option<&str>,
+        fonts: Option<&Bound<'_, PyMapping>>,
+    ) -> PyResult<Self> {
+        let mut options = vector::SvgOptions::new();
+        if let Some(color) = color {
+            options = options.color(raised(vector::Color::parse(color))?);
+        }
+        if let Some(fonts) = fonts {
+            for (family, font) in entries(fonts)? {
+                options = options.font(family.extract::<String>()?, &font.cast::<PyFont>()?.get().0);
+            }
+        }
         // a `str` holding a lone surrogate has no UTF-8 form: a problem in the text, so a `ParameterError`
         let text = text.to_str().map_err(|_| {
             exception(&vector::Error::Parameter {
@@ -818,7 +837,7 @@ impl PyDrawing {
                 message: "the text is not valid UTF-8 (it holds a lone surrogate)".to_owned(),
             })
         })?;
-        checked(raised(py.detach(|| vector::Drawing::from_svg(text)))?)
+        checked(raised(py.detach(|| vector::Drawing::from_svg_with(text, &options)))?)
     }
 
     /// Every Param the drawing reads, in the order first used.

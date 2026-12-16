@@ -49,6 +49,7 @@ pub use shape::{
     Attributes, Blend, Cap, Color, Gradient, GradientKind, HalftoneStyle, Join, Mark, Paint, ShadowStyle, Shape,
     StrokeStyle, Style, Tone,
 };
+pub use svg::SvgOptions;
 pub use trace::Trace;
 pub use r#type::{Align, BoxMark, Characters, Content, Font, Marks, PointMark, Run, Text, characters, marks, text};
 pub use values::{Value, Values};

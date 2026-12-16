@@ -1,10 +1,14 @@
 //! The presentation properties an element carries (attributes and the inline `style`) and what a group hands down.
 
-use crate::{Cap, Color, Join};
+use crate::{Align, Cap, Color, Join};
 use std::collections::BTreeMap;
 
 /// The properties that are read.
-const READ: [&str; 9] = [
+const READ: [&str; 13] = [
+    "color",
+    "font-family",
+    "font-size",
+    "text-anchor",
     "fill",
     "fill-opacity",
     "stroke",
@@ -18,7 +22,7 @@ const READ: [&str; 9] = [
 
 /// The properties that change what is drawn and are not read: each with the values that change nothing, and what to
 /// do instead. Any other value raises.
-const REFUSED: [(&str, &[&str], &str); 15] = [
+const REFUSED: [(&str, &[&str], &str); 21] = [
     (
         "fill-rule",
         &["nonzero"],
@@ -50,6 +54,12 @@ const REFUSED: [(&str, &[&str], &str); 15] = [
         "hidden elements are not read: delete them",
     ),
     ("visibility", &["visible"], "hidden elements are not read: delete them"),
+    ("letter-spacing", &["normal", "0"], "spaced letters are not read: set the text without spacing"),
+    ("word-spacing", &["normal", "0"], "spaced words are not read: set the text without spacing"),
+    ("text-decoration", &["none"], "underlines and strikes are not read: draw them as shapes"),
+    ("dominant-baseline", &["auto", "alphabetic"], "only the alphabetic baseline is read"),
+    ("alignment-baseline", &["auto", "baseline", "alphabetic"], "only the alphabetic baseline is read"),
+    ("baseline-shift", &["baseline", "0"], "a shifted baseline is not read"),
 ];
 
 /// The first refusal among `declared`, as `name="value": why`.
@@ -107,6 +117,12 @@ pub(super) struct Painting {
     pub(super) join: Join,
     pub(super) cap: Cap,
     pub(super) miter_limit: f64,
+    /// What `currentColor` is: the `color` of the nearest element that sets one, else the caller's.
+    pub(super) color: Option<Color>,
+    /// The `font-family` list as written.
+    pub(super) family: Option<String>,
+    pub(super) font_size: f64,
+    pub(super) anchor: Align,
 }
 
 impl Default for Painting {
@@ -121,6 +137,10 @@ impl Default for Painting {
             join: Join::Miter,
             cap: Cap::Butt,
             miter_limit: 4.0,
+            color: None,
+            family: None,
+            font_size: 16.0,
+            anchor: Align::Left,
         }
     }
 }
@@ -134,8 +154,24 @@ impl Painting {
         for (name, value) in declared {
             let value = value.as_str();
             match name.as_str() {
-                "fill" => self.fill = colour(name, value)?,
-                "stroke" => self.stroke = colour(name, value)?,
+                "color" => self.color = Some(colour(name, value, self.color)?),
+                "fill" => self.fill = colour(name, value, self.color)?,
+                "stroke" => self.stroke = colour(name, value, self.color)?,
+                "font-family" => self.family = Some(value.to_owned()),
+                "font-size" => {
+                    self.font_size = length(name, value)?;
+                    if self.font_size <= 0.0 {
+                        return Err(format!("has {name}=\"{value}\": it is above 0"));
+                    }
+                }
+                "text-anchor" => {
+                    self.anchor = match value {
+                        "start" => Align::Left,
+                        "middle" => Align::Center,
+                        "end" => Align::Right,
+                        _ => return Err(format!("has {name}=\"{value}\": it is start, middle or end")),
+                    };
+                }
                 "fill-opacity" => self.fill_opacity = fraction(name, value)?,
                 "stroke-opacity" => self.stroke_opacity = fraction(name, value)?,
                 "stroke-width" => self.stroke_width = length(name, value)?,
@@ -216,8 +252,15 @@ fn length(name: &str, value: &str) -> Result<f64, String> {
     }
 }
 
-/// A colour as `#rgb`, `#rrggbb`, `#rrggbbaa` or `none`.
-fn colour(name: &str, value: &str) -> Result<Color, String> {
+/// A colour as `#rgb`, `#rrggbb`, `#rrggbbaa`, `none` or `currentColor`, which is `current`.
+fn colour(name: &str, value: &str, current: Option<Color>) -> Result<Color, String> {
+    if value == "currentColor" {
+        return current.ok_or_else(|| {
+            format!(
+                "has {name}=\"currentColor\", a colour the file does not set: give one (SvgOptions::color; from_svg(text, color=..) in Python) or set color on an element"
+            )
+        });
+    }
     if value.starts_with("url(") {
         return Err(format!(
             "has {name}=\"{value}\": gradients and patterns are not read; paint with one colour"
@@ -228,6 +271,6 @@ fn colour(name: &str, value: &str) -> Result<Color, String> {
 
 fn unreadable(name: &str, value: &str) -> String {
     format!(
-        "has {name}=\"{value}\": a colour is read as #rgb, #rrggbb, #rrggbbaa or none (no names, no rgb(), no currentColor)"
+        "has {name}=\"{value}\": a colour is read as #rgb, #rrggbb, #rrggbbaa or none (no names, no rgb())"
     )
 }

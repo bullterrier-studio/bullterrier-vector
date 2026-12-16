@@ -4,7 +4,7 @@
 //! of the range (measured), where inside a smooth area they agree to a few levels.
 
 use super::{Ring, rings};
-use bullterrier_vector::{Drawing, Path, Size, Values};
+use bullterrier_vector::{Drawing, Path, Size, SvgOptions, Values};
 use resvg::tiny_skia::{Pixmap, Transform};
 use resvg::usvg;
 use std::collections::BTreeMap;
@@ -105,7 +105,7 @@ pub(crate) fn svg_agrees(
     let size = Size::px(width as f64, height as f64);
     let ours = drawing.to_rgba(size, &Values::new())?;
     let svg = drawing.to_svg(size, &Values::new())?;
-    compare(&ours, &svg, width, height)
+    compare(&ours, &svg, &usvg::Options::default(), width, height)
 }
 
 /// The pixels of `Drawing::from_svg(source)` as `to_rgba` draws them and the pixels `resvg` draws from `source` itself,
@@ -115,18 +115,37 @@ pub(crate) fn import_agrees(
     width: usize,
     height: usize,
 ) -> Result<Agreement, Box<dyn std::error::Error>> {
+    import_agrees_with(source, source, &SvgOptions::new(), &usvg::Options::default(), width, height)
+}
+
+/// [`import_agrees`] for an import of `source` given `options`, where `resvg` draws `file` (the same picture, with what
+/// the options give written into it) with `render` (its fonts, for one).
+pub(crate) fn import_agrees_with(
+    source: &str,
+    file: &str,
+    options: &SvgOptions,
+    render: &usvg::Options<'_>,
+    width: usize,
+    height: usize,
+) -> Result<Agreement, Box<dyn std::error::Error>> {
     #[expect(clippy::cast_precision_loss, reason = "test sizes are small")]
     let size = Size::px(width as f64, height as f64);
-    let ours = Drawing::from_svg(source)?.to_rgba(size, &Values::new())?;
+    let ours = Drawing::from_svg_with(source, options)?.to_rgba(size, &Values::new())?;
     if ours.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 0) {
         return Err("the import paints nothing".into());
     }
-    compare(&ours, source, width, height)
+    compare(&ours, file, render, width, height)
 }
 
 /// `ours` (straight RGBA) against what `resvg` draws from `svg` at `width` by `height`.
-fn compare(ours: &[u8], svg: &str, width: usize, height: usize) -> Result<Agreement, Box<dyn std::error::Error>> {
-    let tree = usvg::Tree::from_str(svg, &usvg::Options::default())?;
+fn compare(
+    ours: &[u8],
+    svg: &str,
+    render: &usvg::Options<'_>,
+    width: usize,
+    height: usize,
+) -> Result<Agreement, Box<dyn std::error::Error>> {
+    let tree = usvg::Tree::from_str(svg, render)?;
     let mut pixmap = Pixmap::new(u32::try_from(width)?, u32::try_from(height)?).ok_or("no pixmap")?;
     // the source's own size is the frame: scale it to the pixmap as `to_rgba` scales the design frame
     let scale = Transform::from_scale(

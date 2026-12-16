@@ -58,3 +58,21 @@ def test_something_not_read_reaches_python_as_a_parameter_error_naming_it():
 def test_a_text_with_a_lone_surrogate_raises_a_parameter_error():
     with pytest.raises(btvec.ParameterError, match="UTF-8"):
         Drawing.from_svg("\ud800")
+
+
+def test_color_and_fonts_reach_the_import_and_a_missing_one_names_what_to_give():
+    mono = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20">'
+        '<rect width="9" height="9" fill="currentColor"/></svg>'
+    )
+    assert Drawing.from_svg(mono, color="#ff0000").shapes()[0].style.fill == "#ff0000ff"
+    with pytest.raises(btvec.ParameterError, match="currentColor"):
+        Drawing.from_svg(mono)
+    named = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 30">'
+        '<text x="2" y="24" font-family="Mono" font-size="20">Hi</text></svg>'
+    )
+    with pytest.raises(btvec.ParameterError, match="Mono"):
+        Drawing.from_svg(named)
+    font = btvec.Font.bundled("jetbrains_mono")
+    assert len(Drawing.from_svg(named, fonts={"Mono": font}).shapes()) == 2

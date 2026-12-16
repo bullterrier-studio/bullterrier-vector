@@ -4,13 +4,15 @@ mod affine;
 mod doctype;
 mod shapes;
 mod style;
+mod text;
 
 use self::affine::Affine;
 use self::shapes::Failure;
 use self::style::Painting;
 use crate::limits::{MAX_DOCUMENT_BYTES, MAX_SVG_DEPTH, MAX_SVG_ELEMENTS, MAX_SVG_NODES};
-use crate::{Drawing, Error, Path, Shape, Stroke};
+use crate::{Color, Drawing, Error, Font, Path, Shape, Stroke};
 use roxmltree::{Document, Node, ParsingOptions};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// The namespace every element read is in.
@@ -21,6 +23,43 @@ const SHAPES: [&str; 7] = ["path", "rect", "circle", "ellipse", "line", "polylin
 
 /// The elements that hold no drawing of their own and are skipped with what is inside them.
 const NOT_CONTENT: [&str; 3] = ["title", "desc", "metadata"];
+
+/// What the caller gives [`Drawing::from_svg_with`] for what an SVG names but does not hold: the colour `currentColor`
+/// stands for and the fonts its `<text>` is set in.
+///
+/// ```text
+/// let options = SvgOptions::new().color(Color::WHITE).font("Figtree", &figtree);
+/// let logo = Drawing::from_svg_with(&text, &options)?;
+/// ```
+#[derive(Clone, Default)]
+pub struct SvgOptions {
+    color: Option<Color>,
+    fonts: BTreeMap<String, Font>,
+}
+
+impl SvgOptions {
+    /// No colour and no fonts: what [`Drawing::from_svg`] reads with.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// These options with `currentColor` meaning `color` wherever the file does not set its own `color`.
+    #[must_use]
+    pub fn color(mut self, color: Color) -> Self {
+        self.color = Some(color);
+        self
+    }
+
+    /// These options with `font` set in the place of the `font-family` `family`, matched by name as the file writes it
+    /// (case as written, quotes taken off). The font is drawn as it is: its weight and style are the caller's choice of
+    /// file, and `font-weight` and `font-style` are not looked at.
+    #[must_use]
+    pub fn font(mut self, family: impl Into<String>, font: &Font) -> Self {
+        self.fonts.insert(family.into(), font.clone());
+        self
+    }
+}
 
 /// What an element inherits from the elements round it.
 #[derive(Clone)]
@@ -105,6 +144,16 @@ impl Drawing {
     /// (16 MiB), holds more than `MAX_SVG_ELEMENTS` (20,000) elements or nests them past `MAX_SVG_DEPTH` (128), has
     /// something that is not read (above), or a value a shape refuses.
     pub fn from_svg(text: &str) -> Result<Self, Error> {
+        Self::from_svg_with(text, &SvgOptions::new())
+    }
+
+    /// [`Drawing::from_svg`] given what the file names but does not hold: the colour of `currentColor` and the fonts of
+    /// its `<text>` (`SvgOptions`).
+    ///
+    /// # Errors
+    /// As [`Drawing::from_svg`]; `currentColor` with no colour given and `<text>` with no font for its `font-family`
+    /// are refused, naming what to give.
+    pub fn from_svg_with(text: &str, options: &SvgOptions) -> Result<Self, Error> {
         if text.len() > MAX_DOCUMENT_BYTES {
             return Err(Error::parameter(
                 "svg",
@@ -112,12 +161,12 @@ impl Drawing {
             ));
         }
         doctype::check_entities(text)?;
-        let options = ParsingOptions {
+        let parsing = ParsingOptions {
             allow_dtd: true,
             nodes_limit: MAX_SVG_NODES,
             ..ParsingOptions::default()
         };
-        let document = Document::parse_with_options(text, options).map_err(|error| match error {
+        let document = Document::parse_with_options(text, parsing).map_err(|error| match error {
             roxmltree::Error::NodesLimitReached => too_many_elements(),
             other => Error::parameter("svg", format!("is not XML: {other}")),
         })?;
@@ -135,7 +184,10 @@ impl Drawing {
             1,
             Inherited {
                 ctm: Affine::translate(-left, -top),
-                painting: Painting::default(),
+                painting: Painting {
+                    color: options.color,
+                    ..Painting::default()
+                },
                 group: None,
             },
         )];
@@ -167,7 +219,7 @@ impl Drawing {
                 continue;
             }
             let is_group = name == "g" || (name == "svg" && depth == 1);
-            if !is_group && !SHAPES.contains(&name) {
+            if !is_group && !SHAPES.contains(&name) && name != "text" {
                 return Err(refuse(node, format!("is not read: {}", instead(name))));
             }
             let (inherited, opacity) = inherit(node, &parent)?;
@@ -189,6 +241,8 @@ impl Drawing {
                 for child in node.children().filter(Node::is_element).rev() {
                     pending.push((child, depth + 1, inside.clone()));
                 }
+            } else if name == "text" {
+                items.extend(text::drawn(node, &inherited, opacity, &options.fonts)?);
             } else {
                 items.push(drawn(node, &inherited, opacity)?);
             }
@@ -329,6 +383,12 @@ fn drawn(node: Node<'_, '_>, here: &Inherited, opacity: f64) -> Result<Drawing, 
         .map_points(|point| Ok(here.ctm.apply(point)))
         .map_err(|error| refuse(node, error.reason()))?;
     let mut shape = Shape::from_path(path, 0);
+    name(&mut shape, node, here);
+    painted(Drawing::from(shape), node, here, opacity)
+}
+
+/// `shape` with the `id` and `class` of `node` and the `group` it is in.
+fn name(shape: &mut Shape, node: Node<'_, '_>, here: &Inherited) {
     let attributes = shape.attributes_mut();
     let text = |name: &str| {
         node.attribute(name)
@@ -338,8 +398,12 @@ fn drawn(node: Node<'_, '_>, here: &Inherited, opacity: f64) -> Result<Drawing, 
     attributes.id = text("id");
     attributes.class = text("class");
     attributes.group = here.group.as_deref().map(Arc::from);
+}
+
+/// `drawing` filled and stroked as `here` paints, at `opacity`.
+fn painted(drawing: Drawing, node: Node<'_, '_>, here: &Inherited, opacity: f64) -> Result<Drawing, Error> {
     let painting = &here.painting;
-    let mut drawing = Drawing::from(shape).fill(style::faded(painting.fill, painting.fill_opacity));
+    let mut drawing = drawing.fill(style::faded(painting.fill, painting.fill_opacity));
     if painting.stroke != crate::Color::NONE && painting.stroke_width > 0.0 {
         let scale = here.ctm.even_scale().ok_or_else(|| {
             refuse(
