@@ -49,12 +49,14 @@ struct Context<'a, 'i> {
     ids: BTreeMap<&'a str, Node<'a, 'i>>,
     /// The segments flattened so far, which `MAX_SEGMENTS` bounds for the whole file.
     segments: std::cell::Cell<usize>,
+    /// The elements read so far, copies placed by `use` and `clipPath`s included.
+    elements: std::cell::Cell<usize>,
 }
 
 impl Context<'_, '_> {
     /// `path` as `here` fills it: under the even-odd rule, the region that rule leaves (see [`Path::even_odd`]).
     fn filled(&self, path: Path, node: Node<'_, '_>, here: &Inherited) -> Result<Path, Error> {
-        if !here.painting.even_odd {
+        if !(if here.in_clip { here.painting.clip_even_odd } else { here.painting.even_odd }) {
             return Ok(path);
         }
         path.even_odd(EVEN_ODD_TOLERANCE, &mut |count| {
@@ -117,9 +119,22 @@ struct Inherited {
     painting: Painting,
     /// The ids of the groups round it, joined by `/`.
     group: Option<String>,
-    /// The `use` elements it is inside, so that one placing itself is found.
+    /// The `use` and `clipPath` elements it is inside, so that one placing or clipping itself is found.
     placing: Vec<roxmltree::NodeId>,
+    /// The opacity of the groups round it that draw nothing else, which fades it as they would fade it as one picture.
+    fade: f64,
+    /// The regions that cut it, each in the design frame (a `clip-path` on it or on a group round it).
+    clips: Vec<Arc<Drawing>>,
+    /// How many clip paths deep it is, which `MAX_CLIP_NESTING` bounds.
+    clip_depth: usize,
+    /// Whether it belongs to a `clipPath`, which is filled by `clip-rule` and has no stroke.
+    in_clip: bool,
 }
+
+/// How many clip paths may be inside one another's `clip-path`: editors write one or two.
+// constant: each level is a recursion of the reader, so the depth is a promise about stack bytes (`MAX_DEPTH` is the
+// drawing's), and none writes more than a few
+const MAX_CLIP_NESTING: usize = 8;
 
 /// The error of a document with more than `MAX_SVG_ELEMENTS` elements, or more nodes than `MAX_SVG_NODES`.
 fn too_many_elements() -> Error {
@@ -181,12 +196,7 @@ fn placed<'a, 'i>(
         return Err(refuse(node, "places itself, directly or through what it places"));
     }
     let (mut inside, opacity) = inherit(node, parent, context)?;
-    if opacity.total_cmp(&1.0).is_ne() {
-        return Err(refuse(
-            node,
-            "has opacity: a group's opacity fades it as one picture, which is not read; set opacity on the shapes",
-        ));
-    }
+    inside.fade *= grouped(node, opacity, *target, context)?;
     let offset = |name: &str| -> Result<f64, Error> {
         node.attribute(name).map_or(Ok(0.0), |text| {
             text.trim_end_matches("px")
@@ -224,25 +234,32 @@ impl Drawing {
     /// The `viewBox` is the drawing's size (without one, `width` and `height` in pixels), shapes are moved so that its
     /// corner is the origin, and `transform`s (`matrix`, `translate`, `scale`, `rotate`, `skewX`, `skewY`) are worked
     /// into the points. `fill` (black unless set), `fill-opacity`, `stroke` (none unless set), `stroke-opacity`,
-    /// `stroke-width`, `stroke-linejoin`, `stroke-linecap`, `stroke-miterlimit`, as presentation attributes or in
-    /// `style`, are handed down groups; `opacity` is read on shapes. Colours are `#rgb`, `#rrggbb`, `#rrggbbaa` or
-    /// `none`. Lengths are plain numbers or pixels. `title`, `desc`, `metadata`, comments, an empty `defs`, elements
-    /// of other namespaces (an editor's own) and attributes that change nothing drawn are skipped.
+    /// `stroke-width`, `stroke-linejoin`, `stroke-linecap`, `stroke-miterlimit` and `fill-rule`, as presentation
+    /// attributes, in a `<style>` sheet of `.class`, `#id` and element rules, or in `style`, are handed down groups;
+    /// `opacity` is read on shapes (and on a group or `use` that draws one). Colours are `#rgb`, `#rrggbb`, `#rrggbbaa`,
+    /// `none`, `currentColor`, the 17 basic names and `url(#id)` of a linear or radial gradient; `clip-path` of a
+    /// `clipPath` of shapes cuts what it is on. Lengths are plain numbers or pixels. `use` places an element of the file where
+    /// it stands (as a group named by the `use`'s id), a `<!DOCTYPE>` whose entities hold plain text is read, and
+    /// `<text>` is set as outlines in the font [`SvgOptions::font`] gives. `fill-rule="evenodd"` makes the shape the
+    /// region that rule leaves, so each verb sees it. `title`, `desc`, `metadata`, comments, `defs` and the elements
+    /// that only define (gradients, `clipPath`, `symbol`...), elements of other namespaces (an editor's own) and
+    /// attributes that change nothing drawn are skipped.
     ///
     /// Every imported shape has a fill, so `.stroke(..)` alone leaves it showing. To outline everything, clear the fill
     /// first: `logo.fill(Color::NONE).stroke(colour)`; to keep some fills, take those out with `only`/`without` and
     /// join them again.
     ///
     /// What is not read is an error that names the element or the attribute and what to do instead, never dropped:
-    /// `fill-rule="evenodd"` (the renderer fills nonzero only: split the shape into paths that need no evenodd),
-    /// `use`, `symbol`, `defs` holding anything, gradients, patterns, `clip-path`, `mask`, `filter`, markers, dashes,
-    /// `paint-order`, `vector-effect`, `transform-origin`, a `<!DOCTYPE>` (remove the line), `text`, `image`, `style` elements, `<?xml-stylesheet?>`, a `transform` in `style`, nested `svg`, `opacity` on a `g`, lengths in other units, a
-    /// stroke under a transform that stretches one way (the stroke cannot follow it), unequal `rx` and `ry`.
+    /// patterns, `mask`, `filter`, markers, dashes, `paint-order`, `vector-effect`, `transform-origin`,
+    /// `text` with no font for its family, `textPath`, `image`, `<?xml-stylesheet?>`, a `transform` in `style`, nested
+    /// `svg`, `opacity` on a `g`, lengths in other units, a stroke under a transform that stretches one way (the stroke
+    /// cannot follow it), unequal `rx` and `ry`, a gradient with a `spreadMethod` other than `pad`, a focal point or
+    /// an ellipse, and `currentColor` where no colour is given.
     ///
     /// # Errors
     /// [`Error::Parameter`] naming `svg`: the text is not XML, not an SVG document, longer than `MAX_DOCUMENT_BYTES`
-    /// (16 MiB), holds more than `MAX_SVG_ELEMENTS` (20,000) elements or nests them past `MAX_SVG_DEPTH` (128), has
-    /// something that is not read (above), or a value a shape refuses.
+    /// (16 MiB), holds more than `MAX_SVG_ELEMENTS` (20,000) elements (a `use` counts the elements it places) or
+    /// nests them past `MAX_SVG_DEPTH` (128), has something that is not read (above), or a value a shape refuses.
     pub fn from_svg(text: &str) -> Result<Self, Error> {
         Self::from_svg_with(text, &SvgOptions::new())
     }
@@ -281,6 +298,7 @@ impl Drawing {
                 .rev()
                 .collect(),
             segments: std::cell::Cell::new(0),
+            elements: std::cell::Cell::new(0),
         };
         let Frame {
             left,
@@ -288,72 +306,120 @@ impl Drawing {
             width,
             height,
         } = frame(root)?;
-        let mut items = Vec::new();
-        let mut count = 0;
-        let mut pending = vec![(
-            root,
-            1,
-            Inherited {
-                ctm: Affine::translate(-left, -top),
-                painting: Painting {
-                    color: options.color,
-                    ..Painting::default()
+        let items = walk(
+            vec![(
+                root,
+                1,
+                Inherited {
+                    ctm: Affine::translate(-left, -top),
+                    painting: Painting {
+                        color: options.color,
+                        ..Painting::default()
+                    },
+                    group: None,
+                    placing: Vec::new(),
+                    fade: 1.0,
+                    clips: Vec::new(),
+                    clip_depth: 0,
+                    in_clip: false,
                 },
-                group: None,
-                placing: Vec::new(),
-            },
-        )];
-        while let Some((node, depth, parent)) = pending.pop() {
-            count += 1;
-            if count > MAX_SVG_ELEMENTS {
-                return Err(too_many_elements());
-            }
-            if depth > MAX_SVG_DEPTH {
-                return Err(refuse(node, format!("is nested past MAX_SVG_DEPTH {MAX_SVG_DEPTH}")));
-            }
-            let name = node.tag_name().name();
-            if node.tag_name().namespace() != Some(NAMESPACE) || NOT_CONTENT.contains(&name) {
-                continue;
-            }
-            if name == "use" {
-                pending.push(placed(node, depth, &parent, &context)?);
-                continue;
-            }
-            let is_group = name == "g" || (name == "svg" && depth == 1);
-            if !is_group && !SHAPES.contains(&name) && name != "text" {
-                return Err(refuse(node, format!("is not read: {}", instead(name))));
-            }
-            let (inherited, opacity) = inherit(node, &parent, &context)?;
-            if is_group {
-                if opacity.total_cmp(&1.0).is_ne() {
-                    return Err(refuse(
-                        node,
-                        "has opacity: a group's opacity fades it as one picture, which is not read; set opacity on the shapes",
-                    ));
-                }
-                let mut inside = inherited;
-                if name == "g" {
-                    inside.group = match (parent.group, node.attribute("id").filter(|id| !id.is_empty())) {
-                        (Some(outer), Some(id)) => Some(format!("{outer}/{id}")),
-                        (None, Some(id)) => Some(id.to_owned()),
-                        (outer, None) => outer,
-                    };
-                }
-                for child in node.children().filter(Node::is_element).rev() {
-                    pending.push((child, depth + 1, inside.clone()));
-                }
-            } else if name == "text" {
-                items.extend(text::drawn(node, &inherited, opacity, &context)?);
-            } else {
-                items.push(drawn(node, &inherited, opacity, &context)?);
-            }
-        }
+            )],
+            &context,
+        )?;
         let drawing = Self::new(items).with_size(width, height);
         match drawing.error() {
             Some(error) => Err(Error::parameter("svg", format!("cannot be drawn: {}", error.reason()))),
             None => Ok(drawing),
         }
     }
+}
+
+
+/// The drawings of the elements `pending` (an element, its depth and what it inherits) and everything inside them, in
+/// document order.
+fn walk<'a, 'i>(
+    mut pending: Vec<(Node<'a, 'i>, usize, Inherited)>,
+    context: &Context<'a, 'i>,
+) -> Result<Vec<Drawing>, Error> {
+    let mut items = Vec::new();
+    while let Some((node, depth, parent)) = pending.pop() {
+        context.elements.set(context.elements.get() + 1);
+        if context.elements.get() > MAX_SVG_ELEMENTS {
+            return Err(too_many_elements());
+        }
+        if depth > MAX_SVG_DEPTH {
+            return Err(refuse(node, format!("is nested past MAX_SVG_DEPTH {MAX_SVG_DEPTH}")));
+        }
+        let name = node.tag_name().name();
+        if node.tag_name().namespace() != Some(NAMESPACE) || NOT_CONTENT.contains(&name) {
+            continue;
+        }
+        if name == "use" {
+            pending.push(placed(node, depth, &parent, context)?);
+            continue;
+        }
+        let is_group = name == "g" || (name == "svg" && depth == 1);
+        if !is_group && !SHAPES.contains(&name) && name != "text" {
+            return Err(refuse(node, format!("is not read: {}", instead(name))));
+        }
+        let (mut inherited, opacity) = inherit(node, &parent, context)?;
+        if is_group {
+            inherited.fade *= grouped(node, opacity, node, context)?;
+            if name == "g" {
+                inherited.group = match (parent.group, node.attribute("id").filter(|id| !id.is_empty())) {
+                    (Some(outer), Some(id)) => Some(format!("{outer}/{id}")),
+                    (None, Some(id)) => Some(id.to_owned()),
+                    (outer, None) => outer,
+                };
+            }
+            for child in node.children().filter(Node::is_element).rev() {
+                pending.push((child, depth + 1, inherited.clone()));
+            }
+        } else if name == "text" {
+            items.extend(text::drawn(node, &inherited, opacity, context)?);
+        } else {
+            items.push(drawn(node, &inherited, opacity, context)?);
+        }
+    }
+    Ok(items)
+}
+
+/// What `opacity` on `node`, a group or a `use` of `holds`, fades what it holds by: the opacity itself where it holds
+/// at most one shape (fading one shape is the same as fading a picture of it), and an error where it holds more.
+fn grouped(node: Node<'_, '_>, opacity: f64, holds: Node<'_, '_>, context: &Context<'_, '_>) -> Result<f64, Error> {
+    if opacity.total_cmp(&1.0).is_eq() || drawn_shapes(holds, context) < 2 {
+        return Ok(opacity);
+    }
+    Err(refuse(
+        node,
+        "has opacity: a group's opacity fades it as one picture, which is not read for more than one shape; set opacity on the shapes",
+    ))
+}
+
+/// How many shapes `node` draws, counting no more than 2: a shape or text is one, a group its children, a `use` what it
+/// places.
+fn drawn_shapes(node: Node<'_, '_>, context: &Context<'_, '_>) -> usize {
+    let mut found = 0;
+    let mut pending = vec![node];
+    // the walk of a file with a `use` that places itself ends here, and the reader refuses the file
+    let mut steps = MAX_SVG_ELEMENTS;
+    while let Some(next) = pending.pop() {
+        steps -= 1;
+        let name = next.tag_name().name();
+        if steps == 0 || found > 1 {
+            return 2;
+        }
+        match name {
+            _ if NOT_CONTENT.contains(&name) => {}
+            "use" => pending.extend(next.attribute("href").or_else(|| next.attribute(("http://www.w3.org/1999/xlink", "href")))
+                .and_then(|link| link.strip_prefix('#'))
+                .and_then(|id| context.ids.get(id))
+                .copied()),
+            "g" | "svg" => pending.extend(next.children().filter(Node::is_element)),
+            _ => found += 1,
+        }
+    }
+    found.min(2)
 }
 
 /// The `svg` element of `document`.
@@ -465,15 +531,75 @@ fn inherit(node: Node<'_, '_>, parent: &Inherited, context: &Context<'_, '_>) ->
         }
         None => Affine::IDENTITY,
     };
-    Ok((
-        Inherited {
-            ctm: parent.ctm.after(own),
-            painting,
-            group: parent.group.clone(),
-            placing: parent.placing.clone(),
-        },
-        opacity,
-    ))
+    let mut inherited = Inherited {
+        ctm: parent.ctm.after(own),
+        painting,
+        group: parent.group.clone(),
+        placing: parent.placing.clone(),
+        fade: parent.fade,
+        clips: parent.clips.clone(),
+        clip_depth: parent.clip_depth,
+        in_clip: parent.in_clip,
+    };
+    if let Some(value) = declared.get("clip-path").filter(|value| value.as_str() != "none") {
+        let regions = clip_regions(value, node, &inherited, context)?;
+        inherited.clips.extend(regions);
+    }
+    Ok((inherited, opacity))
+}
+
+/// The regions the `clip-path` `value` of `node` (which inherits `here`) cuts to, in the design frame: the shapes of
+/// the `clipPath` it names, moved as `node` is, after the regions that cut that clip path.
+///
+/// # Errors
+/// `value` is not `url(#id)` of a `clipPath` of this file, the `clipPath` is on the box (`clipPathUnits`), clips itself,
+/// or is inside more than `MAX_CLIP_NESTING` others.
+fn clip_regions(
+    value: &str,
+    node: Node<'_, '_>,
+    here: &Inherited,
+    context: &Context<'_, '_>,
+) -> Result<Vec<Arc<Drawing>>, Error> {
+    let id = style::reference(value).ok_or_else(|| {
+        refuse(node, format!("has clip-path=\"{value}\": a clip is url(#id) of a clipPath of this file"))
+    })?;
+    let clip = *context
+        .ids
+        .get(id)
+        .ok_or_else(|| refuse(node, format!("has clip-path=\"{value}\", which is not an element of this file")))?;
+    if clip.tag_name().name() != "clipPath" {
+        return Err(refuse(
+            node,
+            format!("has clip-path=\"{value}\", a <{}>: only a clipPath clips", clip.tag_name().name()),
+        ));
+    }
+    if let Some(units) = clip.attribute("clipPathUnits").filter(|units| *units != "userSpaceOnUse") {
+        return Err(refuse(node, format!("is clipped by a clipPath with clipPathUnits=\"{units}\", which is not read: only userSpaceOnUse is")));
+    }
+    if here.placing.contains(&clip.id()) {
+        return Err(refuse(node, format!("is clipped by {} which clips itself", describe(clip))));
+    }
+    if here.clip_depth >= MAX_CLIP_NESTING {
+        return Err(refuse(node, format!("is inside more than MAX_CLIP_NESTING {MAX_CLIP_NESTING} clip paths")));
+    }
+    // the region is made where the clipped element stands, alone: what clips that element does not cut the clip
+    let mut base = here.clone();
+    base.placing.push(clip.id());
+    base.clip_depth += 1;
+    base.in_clip = true;
+    base.clips = Vec::new();
+    base.group = None;
+    let (mut inside, _) = inherit(clip, &base, context)?;
+    // a clip path that is itself clipped cuts to both: its own cuts go beside it, as a second clip of the shape
+    let mut regions = std::mem::take(&mut inside.clips);
+    let start = clip
+        .children()
+        .filter(Node::is_element)
+        .rev()
+        .map(|child| (child, 2, inside.clone()))
+        .collect();
+    regions.push(Arc::new(Drawing::new(walk(start, context)?)));
+    Ok(regions)
 }
 
 /// The drawing of the shape element `node`.
@@ -526,8 +652,9 @@ fn painted(
             Ink::Gradient(id) => gradient::paint(id, node, here, bounds, alpha, context),
         }
     };
+    let opacity = opacity * here.fade;
     let mut drawing = drawing.fill(paint(&painting.fill, painting.fill_opacity)?);
-    if painting.stroke != Ink::Color(Color::NONE) && painting.stroke_width > 0.0 {
+    if !here.in_clip && painting.stroke != Ink::Color(Color::NONE) && painting.stroke_width > 0.0 {
         let scale = here.ctm.even_scale().ok_or_else(|| {
             refuse(
                 node,
@@ -544,6 +671,9 @@ fn painted(
     }
     if opacity.total_cmp(&1.0).is_ne() {
         drawing = drawing.opacity(opacity);
+    }
+    for region in &here.clips {
+        drawing = drawing.clip(Drawing::clone(region));
     }
     match drawing.error() {
         Some(error) => Err(refuse(node, error.reason())),

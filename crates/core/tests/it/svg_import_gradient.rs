@@ -87,6 +87,16 @@ fn a_gradient_strokes_and_a_single_stop_is_a_colour() -> Outcome {
 }
 
 #[test]
+fn a_gradient_with_no_extent_is_painted_with_its_last_stop_as_svg_says() -> Outcome {
+    // Illustrator writes r="0" for the glow of a logo that is not there
+    agrees(&format!(
+        r##"<defs><radialGradient id="g" gradientUnits="userSpaceOnUse" cx="20" cy="20" r="0">{STOPS}</radialGradient>
+        <linearGradient id="h" gradientUnits="userSpaceOnUse" x1="30" y1="5" x2="30" y2="5">{STOPS}</linearGradient></defs>
+        <rect x="2" y="2" width="26" height="30" fill="url(#g)"/><rect x="32" y="2" width="26" height="30" fill="url(#h)"/>"##
+    ))
+}
+
+#[test]
 fn a_gradient_that_is_a_colour_is_that_colour_in_the_drawing() -> Outcome {
     let one = Drawing::from_svg(&frame(
         r##"<linearGradient id="one"><stop offset="0.3" stop-color="#336699"/></linearGradient><rect width="9" height="9" fill="url(#one)"/>"##,

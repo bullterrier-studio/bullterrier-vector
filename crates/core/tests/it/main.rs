@@ -123,6 +123,7 @@ mod svg;
 mod svg_gradient;
 mod svg_halftone;
 mod svg_import;
+mod svg_import_clip;
 mod svg_import_color;
 mod svg_import_css;
 mod svg_import_doctype;

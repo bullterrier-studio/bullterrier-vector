@@ -440,3 +440,35 @@ fn a_branch_with_the_most_forks_its_bound_allows_is_grown_written_and_read_on_th
     handle.join().map_err(|_| "the thread panicked")??;
     Ok(())
 }
+
+#[test]
+fn an_svg_of_clip_paths_clipped_by_clip_paths_is_read_to_the_most_and_refused_past_it_on_the_smallest_stack() -> Outcome {
+    let handle = std::thread::Builder::new().stack_size(SMALLEST_STACK).spawn(|| {
+        let run = || -> Outcome {
+            // `clips` clip paths, each clipped by the one before it, and a shape cut by the last
+            let chained = |clips: usize| {
+                let mut paths = String::from(r#"<clipPath id="c0"><rect width="9" height="9"/></clipPath>"#);
+                for at in 1..clips {
+                    paths += &format!(
+                        r#"<clipPath id="c{at}" clip-path="url(#c{})"><rect width="9" height="9"/></clipPath>"#,
+                        at - 1
+                    );
+                }
+                format!(
+                    r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><defs>{paths}</defs><rect width="9" height="9" clip-path="url(#c{})"/></svg>"##,
+                    clips - 1
+                )
+            };
+            let drawing = Drawing::from_svg(&chained(8))?;
+            assert_eq!(drawing.shapes(&Values::new())?.len(), 1);
+            parameter_refusal(Drawing::from_svg(&chained(9)))?;
+            // far past anything a reader accepts: refused, not an overflow
+            parameter_refusal(Drawing::from_svg(&chained(20_000)))?;
+            drop(drawing);
+            Ok(())
+        };
+        run().map_err(|error| error.to_string())
+    })?;
+    handle.join().map_err(|_| "the thread panicked")??;
+    Ok(())
+}

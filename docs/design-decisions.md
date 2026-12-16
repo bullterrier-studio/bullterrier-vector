@@ -29,11 +29,38 @@ Each decision once, with its reason. The design: [design.md](design.md).
   only. A group's `opacity` is refused because it fades the group as one picture, which `Style` cannot say; stroke
   widths scale with an even transform and a stretching one is refused, since a baked transform leaves `Style` with no
   stroke to stretch. `group` is one string of the enclosing ids (`logo/mark`) matched whole: a hierarchical match
-  would widen `only`, left for a later batch. *DOCTYPE stays refused* (2026-11-11, measured): `roxmltree` with `allow_dtd`
+  would widen `only`, left for a later batch. *DOCTYPE was refused at first* (2026-11-11, measured): `roxmltree` with `allow_dtd`
   stops billion laughs and entity loops (its depth 10 and 255-references limits) but not a quadratic blow-up: a 60 KB
   entity, 255 of it in a second entity, that one used 300 times in 2 KB of text expands to 4.6 GB (4 GB memory cap hit; 20
-  uses gave a 740 MB peak and an `Ok`). Nothing in its options caps the expanded size. Allowing Illustrator headers needs
-  our own pre-scan (refuse `<!ENTITY` and allow a bare DOCTYPE), or a parser with an expansion cap; not built.
+  uses gave a 740 MB peak and an `Ok`). Nothing in its options caps the expanded size. Superseded by "Real logos" below.
+- **Real logos: what the import reads and why** (2026-12-16, BTVEC-0015). Probed with 15 openly licensed logos (Illustrator,
+  Inkscape and Figma-style exports) and the example brand's six; each feature below was hit by at least one, and each is
+  tested against `resvg` drawing the same file. *DOCTYPE:* allowed (`allow_dtd`) behind our own pre-scan
+  (`svg/doctype.rs`): an entity must be quoted plain text, and the text's size with every use expanded must fit
+  `MAX_DOCUMENT_BYTES`; an entity made of entities, an external or a parameter entity is refused. Plain-text entities expand
+  to exactly their length, so the sum is exact and nothing is expanded before it is known to fit (the bomb of the line above
+  is refused in microseconds). *What the caller gives* goes in one options value, `SvgOptions` (a colour for `currentColor`,
+  fonts by `font-family`), Python keywords `color=` and `fonts=`; a missing one is a refusal naming the family or the
+  keyword, never a guess. *Text* becomes outlines at import (no `text` node in the drawing, so a saved document needs no
+  font input and a drawing layer needs no fonts); `font-weight` is not looked at, since the caller picks the file.
+  *`use`* is a group named by the `use`'s id; the copies count toward `MAX_SVG_ELEMENTS`, which bounds a doubling chain,
+  and a `use` placing itself is found by the list of `use`s it is inside. *CSS* is the Illustrator subset (`.class`, `#id`,
+  element, `*`; cascade by weight, then order; attribute < sheet < `style`): a parser for more would be a second
+  parser to keep right. *Gradients* map exactly: the position along a gradient is a linear function of the point under
+  any matrix, so a linear gradient (units, `gradientTransform`, a stretched box) is a start and an end in design pixels;
+  a radial one is a circle only under an even scale, so an ellipse is refused until `Gradient` can say one. *`evenodd`* is
+  applied at import, not carried: the shape is the region the even-odd rule leaves (a path both rules fill alike keeps its
+  curves, found by equal areas of the two regions; any other is resolved to polygons within 0.01 design pixels). *Reason:* the
+  library fills nonzero everywhere (rasteriser, mesh, `contains`, booleans, hatching, fields); a second rule on `Style` that
+  only the outputs knew would make `hatch` fill the hole of a ring. *Cost if wrong:* an even-odd shape with overlapping
+  contours loses its curves; a fill rule on `Style` with the same checks in every verb is the other way. *`clip-path`* is
+  `Drawing.clip` with the clip path's shapes read by the same walk as the file (so `use`, transforms and `clip-rule` work
+  there too): a clip on a group is a clip on each shape of it, which a group clip would draw alike except at an
+  anti-aliased edge where cut shapes overlap (denser there, measured against `resvg`); a clip path's own `clip-path`
+  is a second clip on the shape (an intersection), and nesting is capped at `MAX_CLIP_NESTING` since each level is a
+  recursion of the reader (tested at 256 KB). Figma wraps every frame in one, which is why it is read although the
+  first list left it out. *Opacity on a group* is read when the group draws one shape (the same picture); more than one
+  stays refused, since `Style` has no group to fade.
 - **Frame export in, timeline out** (2026-10-28). The library ships a small helper that loops a caller's function of
   time over frames and writes a transparent PNG sequence or clip; it has no timeline, keyframes, mixing or `onFrame`
   loop. *Reason:* the owner wants to edit videos with these animations and drop them on footage with transparency, and

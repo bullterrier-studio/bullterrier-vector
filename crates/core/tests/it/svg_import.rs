@@ -391,7 +391,7 @@ const NOT_READ: [(&str, &str, &[&str]); 20] = [
     (
         "clip path attribute",
         r#"<rect width="1" height="1" clip-path="url(#c)"/>"#,
-        &["clip-path", "clip paths"],
+        &["clip-path", "not an element"],
     ),
     (
         "mask",
@@ -415,14 +415,14 @@ const NOT_READ: [(&str, &str, &[&str]); 20] = [
     ),
     (
         "group opacity",
-        r#"<g opacity="0.5"><rect width="1" height="1"/></g>"#,
+        r#"<g opacity="0.5"><rect width="1" height="1"/><rect width="1" height="1"/></g>"#,
         &["<g>", "opacity", "set opacity on the shapes"],
     ),
     ("nested svg", "<svg/>", &["<svg>", "nested"]),
     (
         "colour name",
-        r#"<rect width="1" height="1" fill="red"/>"#,
-        &["fill=\"red\"", "#rrggbb"],
+        r#"<rect width="1" height="1" fill="rebeccapurple"/>"#,
+        &["fill=\"rebeccapurple\"", "#rrggbb"],
     ),
     (
         "percent",

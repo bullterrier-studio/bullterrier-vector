@@ -4,7 +4,9 @@ use crate::{Align, Cap, Color, Join};
 use std::collections::BTreeMap;
 
 /// The properties that are read.
-const READ: [&str; 16] = [
+const READ: [&str; 18] = [
+    "clip-path",
+    "clip-rule",
     "fill-rule",
     "stop-color",
     "stop-opacity",
@@ -25,8 +27,7 @@ const READ: [&str; 16] = [
 
 /// The properties that change what is drawn and are not read: each with the values that change nothing, and what to
 /// do instead. Any other value raises.
-const REFUSED: [(&str, &[&str], &str); 20] = [
-    ("clip-path", &["none"], "clip paths are not read"),
+const REFUSED: [(&str, &[&str], &str); 19] = [
     ("mask", &["none"], "masks are not read"),
     ("filter", &["none"], "filters are not read"),
     ("marker", &["none"], "markers are not read"),
@@ -129,8 +130,9 @@ pub(super) struct Painting {
     pub(super) join: Join,
     pub(super) cap: Cap,
     pub(super) miter_limit: f64,
-    /// Whether the even-odd rule fills (else the nonzero rule).
+    /// Whether the even-odd rule fills (else the nonzero rule), and the same for the shapes of a `clipPath`.
     pub(super) even_odd: bool,
+    pub(super) clip_even_odd: bool,
     /// What `currentColor` is: the `color` of the nearest element that sets one, else the caller's.
     pub(super) color: Option<Color>,
     /// The `font-family` list as written.
@@ -152,6 +154,7 @@ impl Default for Painting {
             cap: Cap::Butt,
             miter_limit: 4.0,
             even_odd: false,
+            clip_even_odd: false,
             color: None,
             family: None,
             font_size: 16.0,
@@ -174,6 +177,13 @@ impl Painting {
                 "stroke" => self.stroke = ink(name, value, self.color)?,
                 "fill-rule" => {
                     self.even_odd = match value {
+                        "nonzero" => false,
+                        "evenodd" => true,
+                        _ => return Err(format!("has {name}=\"{value}\": it is nonzero or evenodd")),
+                    };
+                }
+                "clip-rule" => {
+                    self.clip_even_odd = match value {
                         "nonzero" => false,
                         "evenodd" => true,
                         _ => return Err(format!("has {name}=\"{value}\": it is nonzero or evenodd")),
@@ -288,18 +298,24 @@ pub(super) fn stop(declared: &BTreeMap<String, String>, current: Option<Color>) 
     Ok((color, opacity))
 }
 
-/// A paint: a colour, or `url(#id)`, the gradient with that id.
-fn ink(name: &str, value: &str, current: Option<Color>) -> Result<Ink, String> {
-    let Some(reference) = value.strip_prefix("url(") else {
-        return colour(name, value, current).map(Ink::Color);
-    };
-    let id = reference
+/// The id of a reference `url(#id)`, as the first thing in `value` (a fallback after it is not read).
+pub(super) fn reference(value: &str) -> Option<&str> {
+    value
+        .strip_prefix("url(")?
         .split(')')
         .next()
         .map(|inside| inside.trim().trim_matches(['"', '\'']))
         .and_then(|inside| inside.strip_prefix('#'))
-        .filter(|id| !id.is_empty());
-    id.map(|id| Ink::Gradient(id.to_owned()))
+        .filter(|id| !id.is_empty())
+}
+
+/// A paint: a colour, or `url(#id)`, the gradient with that id.
+fn ink(name: &str, value: &str, current: Option<Color>) -> Result<Ink, String> {
+    if !value.starts_with("url(") {
+        return colour(name, value, current).map(Ink::Color);
+    }
+    reference(value)
+        .map(|id| Ink::Gradient(id.to_owned()))
         .ok_or_else(|| format!("has {name}=\"{value}\": a reference is url(#id) to an element of this file"))
 }
 
@@ -315,11 +331,40 @@ fn colour(name: &str, value: &str, current: Option<Color>) -> Result<Color, Stri
     if value.starts_with("url(") {
         return Err(format!("has {name}=\"{value}\": only fill and stroke are painted with a gradient"));
     }
+    if let Some(color) = named(value) {
+        return Ok(color);
+    }
     Color::parse(value).map_err(|_| unreadable(name, value))
+}
+
+/// The colour a basic colour name stands for (the 16 of CSS 2, `grey` and `transparent`): what a design tool writes
+/// (`white` for the fill of a clip), not the whole list of the standard.
+fn named(value: &str) -> Option<Color> {
+    let hex = match value {
+        "black" => 0x00_00_00,
+        "silver" => 0xc0_c0_c0,
+        "gray" | "grey" => 0x80_80_80,
+        "white" => 0xff_ff_ff,
+        "maroon" => 0x80_00_00,
+        "red" => 0xff_00_00,
+        "purple" => 0x80_00_80,
+        "fuchsia" => 0xff_00_ff,
+        "green" => 0x00_80_00,
+        "lime" => 0x00_ff_00,
+        "olive" => 0x80_80_00,
+        "yellow" => 0xff_ff_00,
+        "navy" => 0x00_00_80,
+        "blue" => 0x00_00_ff,
+        "teal" => 0x00_80_80,
+        "aqua" => 0x00_ff_ff,
+        "transparent" => return Some(Color::NONE),
+        _ => return None,
+    };
+    Some(Color::hex(hex))
 }
 
 fn unreadable(name: &str, value: &str) -> String {
     format!(
-        "has {name}=\"{value}\": a colour is read as #rgb, #rrggbb, #rrggbbaa or none (no names, no rgb())"
+        "has {name}=\"{value}\": a colour is read as #rgb, #rrggbb, #rrggbbaa or none (the 17 basic names are read; no rgb())"
     )
 }

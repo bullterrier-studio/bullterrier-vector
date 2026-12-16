@@ -803,12 +803,15 @@ impl PyDrawing {
     /// Every imported shape has a fill, so `.stroke(c)` alone leaves it showing: outline everything with
     /// `Drawing.from_svg(text).fill("none").stroke(c)` (call `.only(...)` first to keep some fills).
     ///
-    /// What is not read raises a `ParameterError` naming the element or attribute: `fill-rule="evenodd"` (the renderer
-    /// fills nonzero only: split the shape into paths that need no evenodd), `use`, `defs` holding anything, gradients,
-    /// patterns, `clip-path`, `mask`, `filter`, markers, dashes, `paint-order`, `vector-effect`, `transform-origin`, a `<!DOCTYPE>` (remove the line), `text`, `image`, `<style>`
-    /// elements and `<?xml-stylesheet?>`, a `transform` in `style`, nested `svg`,
-    /// `opacity` on a `g`, colour names and `rgb()`, units other than pixels, a stroke under a transform that
-    /// stretches one way. Past 20,000 elements or 128 levels of nesting it raises too.
+    /// Also read: `fill-rule="evenodd"` (the shape is the region that rule leaves), `use` and `defs`, `<style>` sheets
+    /// of `.class`, `#id` and element rules, `<!DOCTYPE>` headers whose entities are plain text, `currentColor` and
+    /// `fill="url(#id)"` of a linear or radial gradient and `clip-path` of a `clipPath` of shapes.
+    ///
+    /// What is not read raises a `ParameterError` naming the element or attribute: patterns, `mask`,
+    /// `filter`, markers, dashes, `paint-order`, `vector-effect`, `transform-origin`, `textPath`, `image`,
+    /// `<?xml-stylesheet?>`, a `transform` in `style`, nested `svg`, `opacity` on a `g`, colour names and `rgb()`,
+    /// units other than pixels, a stroke under a transform that stretches one way, an elliptical radial gradient.
+    /// Past 20,000 elements or 128 levels of nesting it raises too.
     ///
     /// `color` is what `currentColor` means where the file sets no `color` of its own, and `fonts` maps a
     /// `font-family` name to the `Font` its `<text>` is set in (as outlines); `<text>` with no font for its family and

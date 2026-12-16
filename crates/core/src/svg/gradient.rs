@@ -94,11 +94,16 @@ pub(super) fn paint(
         &[(_, only)] => return Ok(Paint::Color(only)),
         _ => {}
     }
+    let last = stops.last().map_or(Color::NONE, |&(_, color)| color);
     let gradient = if kind == "linearGradient" {
         let (from, to) = (
             Point::new(number("x1", "0")?, number("y1", "0")?),
             Point::new(number("x2", "1")?, number("y2", "0")?),
         );
+        if from == to {
+            // SVG: a gradient of no length is its last stop's colour
+            return Ok(Paint::Color(last));
+        }
         // t is a linear function of the point however the matrix stretches it: its direction and rate give a line
         let (start, end) = matrix.gradient_line(from, to).ok_or_else(|| {
             refuse(
@@ -118,6 +123,10 @@ pub(super) fn paint(
             }
         }
         let radius = number("r", "0.5")?;
+        if radius == 0.0 {
+            // SVG: a gradient of no radius is its last stop's colour
+            return Ok(Paint::Color(last));
+        }
         let scale = matrix.even_scale().ok_or_else(|| {
             refuse(
                 node,

@@ -624,7 +624,9 @@ that coloured each contour and typed in as indices, which breaks when the logo i
 ids and groups (a designer already names layers); vector adds no sidecar format and does not guess which contour is which.
 
 **Done (2026-11-11), trimmed:** `Drawing.from_svg(text)` reads `svg`, `g` and the shape elements; the limits are in
-`docs/api.md`, "SVG import". It does not read `evenodd`, `use`, gradients, clip paths, masks, text or CSS stylesheets, and names the one it meets.
+`docs/api.md`, "SVG import". It did not read `evenodd`, `use`, gradients, clip paths, masks, text or CSS stylesheets, and named the one it met.
+
+**Real logos (2026-12-16):** probed with openly licensed Illustrator, Inkscape and Figma-style exports, it now reads a `<!DOCTYPE>` with plain-text entities, `currentColor` and `<text>` (caller's colour and fonts: `SvgOptions`, `from_svg(color=, fonts=)`), `use` and `defs`, `<style>` sheets of simple selectors, linear and radial gradients and `fill-rule="evenodd"`. Still refused, and named: `clip-path`, `mask`, `filter`, patterns, elliptical radial gradients, dashes. Reasons: `design-decisions.md`, "Real logos".
 
 Done when: an SVG with ids on a logo of 40 or more contours imports, `only(id=...)` selects each part, nested groups give the
 group path, and the JSON round trip keeps the attributes.

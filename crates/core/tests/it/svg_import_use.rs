@@ -95,3 +95,30 @@ fn a_chain_of_uses_that_doubles_at_each_step_is_refused_by_the_element_limit() -
     assert!(message.contains("MAX_SVG_ELEMENTS"), "{message:?}");
     Ok(())
 }
+
+#[test]
+fn an_opacity_on_a_use_or_a_group_that_draws_one_shape_fades_that_shape() -> Outcome {
+    agrees(
+        r##"<defs><rect id="r" width="12" height="8" fill="#cc2200"/></defs>
+        <rect width="60" height="40" fill="#ffffff"/><use href="#r" x="4" y="4" opacity=".35"/>
+        <g opacity=".5"><g><rect x="30" y="10" width="20" height="20" fill="#003366"/></g></g>
+        <g style="opacity:.25" transform="translate(2 2)"><use href="#r" x="20" y="28" opacity=".5"/></g>"##,
+    )
+}
+
+#[test]
+fn an_opacity_on_a_group_of_several_shapes_is_refused_since_it_fades_them_as_one_picture() -> Outcome {
+    for (rule, body) in [
+        ("two shapes", r#"<g opacity=".5"><rect width="3" height="3"/><rect x="2" width="3" height="3"/></g>"#),
+        (
+            "a use of a group",
+            r##"<defs><g id="g"><rect width="3" height="3"/><rect x="2" width="3" height="3"/></g></defs><use href="#g" opacity=".5"/>"##,
+        ),
+    ] {
+        let (name, message) =
+            parameter_refusal(Drawing::from_svg(&frame(body))).map_err(|error| format!("{rule}: {error}"))?;
+        assert_eq!(name, "svg", "{rule}");
+        assert!(message.contains("opacity") && message.contains("one picture"), "{rule}: {message:?}");
+    }
+    Ok(())
+}

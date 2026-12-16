@@ -579,45 +579,59 @@ output pixels. A size is above 0 and at most 100,000 a side; others raise `Param
 logo = btvec.Drawing.from_svg(svg_text)  # a shape per path, rect, circle, ellipse, line, polyline, polygon
 ring = logo.only(id="ring")  # the part the SVG calls "ring"
 lines = logo.only(**{"class": "outline"})  # `class` is a Python keyword: pass it in a dict
+brand = btvec.Drawing.from_svg(svg_text, color="#ffffff", fonts={"Figtree": figtree})  # currentColor and <text>
 ```
 
-`Drawing.from_svg(text)` reads one SVG document. Each shape has `index`, `order` (as any stack writes it) and, where the
-element has them, `id`, `class` (as written) and `group`: the ids of the enclosing `g` elements, outermost first, joined
-by `/` (`"logo/mark"`; a `g` without an id adds nothing). `only(group="logo")` matches the whole text, so a shape in
+`Drawing.from_svg(text, *, color=None, fonts=None)` reads one SVG document (Rust `Drawing::from_svg(text)`, or
+`Drawing::from_svg_with(text, &SvgOptions::new().color(c).font("Figtree", &font))`). `color` is what `currentColor`
+means where the file sets no `color` of its own; `fonts` maps a `font-family` name, as written, to the `Font` its `<text>`
+is set in. Each shape has `index`, `order` (as any stack writes it) and, where the
+element has them, `id`, `class` (as written) and `group`: the ids of the enclosing `g` and `use` elements, outermost first, joined
+by `/` (`"logo/mark"`; one without an id adds nothing). `only(group="logo")` matches the whole text, so a shape in
 `logo/mark` is not in it; list the paths wanted (`group=["logo", "logo/mark"]`). `class` is the attribute's whole
 text too: `class="st0 st1"` is selected by `"st0 st1"`, not by `"st0"` (selecting by one token is a follow-up). `class` is a Python
 keyword, so write `drawing.only(**{"class": "st0"})`; `class_=` is not an attribute and raises. The `viewBox` is the drawing's size
 (without one, `width` and `height` in pixels) and its corner becomes the origin. `transform` (`matrix`, `translate`,
 `scale`, `rotate`, `skewX`, `skewY`) is worked into the points. `fill` (black unless set), `fill-opacity`, `stroke` (none
 unless set), `stroke-opacity`, `stroke-width` (1 unless set, scaled by the transform), `stroke-linejoin`,
-`stroke-linecap` and `stroke-miterlimit` come from attributes or `style` and pass down groups; `opacity` on shapes.
-Colours: `#rgb`, `#rrggbb`, `#rrggbbaa`, `none`. Lengths: numbers, pixels.
+`stroke-linecap`, `stroke-miterlimit` and `fill-rule` come from attributes, a `<style>` sheet or `style` and pass down groups; `opacity` on shapes.
+Colours: `#rgb`, `#rrggbb`, `#rrggbbaa`, `none`, `currentColor` and the 17 basic names (`white`, `black`, `red`...; others are written `#rrggbb`). Lengths: numbers, pixels. `opacity` on a `g` or a `use` that draws one shape fades that shape.
+
+What else is read, each tested against `resvg` drawing the same file:
+
+| Read | How |
+|---|---|
+| `<!DOCTYPE>` | entities that hold plain text are expanded; one made of other entities, an external or parameter entity, or a document whose entities would expand past `MAX_DOCUMENT_BYTES` is refused before anything expands |
+| `<style>` and `class` | rules of one simple selector: `.class`, `#id`, an element name or `*`, comma lists; cascade by weight (id, class, element), then order; an attribute loses to the sheet, the sheet to `style`. Other selectors, at-rules and a `type` but `text/css` are refused |
+| `use` | `href` or `xlink:href` to an element of the file, placed with `x`, `y`, `transform` and the paint it inherits; a group named by the `use`'s id. A `use` that places itself is refused; the copies count toward `MAX_SVG_ELEMENTS`. `defs`, `symbol`, gradients, `clipPath`, `mask`, `filter`, `pattern` and `marker` draw nothing where they stand |
+| gradients | `fill` or `stroke` of `url(#id)` to a `linearGradient` or `radialGradient`: `gradientUnits`, `gradientTransform`, `href` chains, `stop-color` and `stop-opacity` by attribute, `style` or class, one stop, or no length or no radius, is a colour (the last stop's); `fill-opacity` fades the stops. Refused: `spreadMethod` but `pad`, a focal point, a radial gradient the box or matrix stretches into an ellipse, a `%` in user space |
+| `clip-path` | `url(#id)` of a `clipPath` of shapes and `use`s (its own `transform`, `clip-rule`, and a `clip-path` of its own), on a shape or a group, as Figma's frame clip is written; each shape is cut on its own (`Drawing.clip`), so an edge pixel where cut shapes overlap is denser than a renderer that cuts the group would draw it. `clipPathUnits="objectBoundingBox"` and clips nested past `MAX_CLIP_NESTING` (8) are refused |
+| `fill-rule="evenodd"` | the shape is the region the even-odd rule leaves, so `contains`, booleans, hatching and every output see it. A path both rules fill alike keeps its curves; another becomes straight-edged polygons within 0.01 design pixels |
+| `currentColor` | `color=` of the call, or a `color` the file sets (it goes down groups); neither is a `ParameterError` that says so |
+| `<text>` | each line (the text, or a `tspan` with its own `x` and `y`) set as outlines in the font `fonts` gives for the first `font-family` it has, at `font-size` (pixels), `text-anchor` and the element's matrix; the glyph attributes (`glyph`, `char`, `word`) stay beside `id`. The font is drawn as it is (`font-weight`, `font-style` are not looked at: give the cut wanted). No font for the family is a `ParameterError` naming it |
 
 Every imported shape has a fill, so `.stroke(c)` alone leaves it showing. To outline everything, clear the fill first:
 `logo.fill("none").stroke(c)`. To keep some fills, select those out with `only` and join the rest: `btvec.Drawing(logo.only(id="ring"),
 logo.without(id="ring").fill("none").stroke(c))`.
 
-Skipped: `title`, `desc`, `metadata`, comments, an empty `defs`, elements of other namespaces (an editor's own), and
-attributes the importer has no use for (`data-*`, `aria-*`, `isolation`, `shape-rendering`, `width` and `height` next to a
+Skipped: `title`, `desc`, `metadata`, comments, elements of other namespaces (an editor's own), and
+attributes the importer has no use for (`data-*`, `aria-*`, `isolation`, `shape-rendering`, `clip-rule`, `width` and `height` next to a
 `viewBox`). Every attribute and `style` property that changes how a shape is drawn and is not read is refused (below).
 
 Anything else that changes the picture is a `ParameterError` that names the element or attribute and what to do, never
-dropped. The first version's limits:
+dropped. Not read:
 
 | Not read | Why and what to do |
 |---|---|
-| `fill-rule="evenodd"` | the renderer fills nonzero only: split the shape into separate paths that need no evenodd |
-| `use`, `symbol`, a `defs` that holds anything | write the shape out where it is used |
-| gradients and patterns (`fill="url(#g)"`) | paint with one colour |
-| `clip-path`, `mask`, `filter`, markers, dashes, `paint-order`, `vector-effect`, `transform-origin` (write `rotate(angle x y)`), `display="none"`, blend modes, a `transform` inside `style` (write the attribute) | delete them or draw the effect with the library's own steps |
-| `text`, `image`, `style` elements and `<?xml-stylesheet?>` (CSS stylesheets) | convert text to outlines; set fill and stroke on the elements |
-| a `<!DOCTYPE>` line (an Illustrator header has one) | remove the line: entity definitions can expand to gigabytes, and the parser cannot cap that |
-| nested `svg`, `opacity` on a `g` | a group's opacity fades it as one picture; set `opacity` on the shapes |
-| colour names, `rgb()`, `currentColor`; lengths in percent or units other than pixels | write `#rrggbb` and pixels |
+| `mask`, `filter`, markers, dashes, `paint-order`, `vector-effect`, `transform-origin` (write `rotate(angle x y)`), `display="none"`, blend modes, a `transform` inside `style` (write the attribute) | delete them or draw the effect with the library's own steps (`clip`, `mask`, `shadow`) |
+| patterns, `symbol`, a `use` of another file | place the shapes |
+| `image`, `<?xml-stylesheet?>`, nested `svg`, `opacity` on a `g` or `use` of more than one shape | a group's opacity fades it as one picture; set `opacity` on the shapes |
+| `textPath`, a `tspan` that continues a line, `dx`, `dy`, `rotate`, a list of `x`, `letter-spacing`, `text-decoration` | each line is set from its own start |
+| other colour names, `rgb()`; lengths in percent or units other than pixels | write `#rrggbb` and pixels |
 | a stroke under a transform that stretches one way or skews | a stroke cannot follow it; draw it without the transform |
 | `rx` unequal to `ry` | only round corners |
 
-Past `MAX_SVG_ELEMENTS` (20,000 elements, the root included), `MAX_SVG_DEPTH` (128 levels, the root being 1) or
+Past `MAX_SVG_ELEMENTS` (20,000 elements, the root and every copy a `use` places included), `MAX_SVG_DEPTH` (128 levels, the root being 1) or
 `MAX_DOCUMENT_BYTES` (16 MiB) it raises as well. Errors: `ParameterError` naming `svg`.
 
 ### Items
