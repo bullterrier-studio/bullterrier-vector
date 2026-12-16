@@ -51,8 +51,8 @@ def test_class_is_a_keyword_so_it_is_selected_through_a_dict_and_matches_the_who
 
 
 def test_something_not_read_reaches_python_as_a_parameter_error_naming_it():
-    with pytest.raises(btvec.ParameterError, match='fill-rule="evenodd"'):
-        Drawing.from_svg(SVG.replace('id="a"', 'id="a" fill-rule="evenodd"'))
+    with pytest.raises(btvec.ParameterError, match="filters are not read"):
+        Drawing.from_svg(SVG.replace('id="a"', 'id="a" filter="url(#f)"'))
 
 
 def test_a_text_with_a_lone_surrogate_raises_a_parameter_error():
