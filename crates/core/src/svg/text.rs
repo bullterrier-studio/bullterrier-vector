@@ -68,7 +68,7 @@ pub(super) fn drawn(
                 .path()
                 .map_points(|point| Ok(line.here.ctm.apply(point)))
                 .map_err(|error| refuse(line.from, error.reason()))?;
-            let mut shape = Shape::from_path(path, 0);
+            let mut shape = Shape::from_path(context.filled(path, line.from, &line.here)?, 0);
             *shape.attributes_mut() = glyph.attributes().clone();
             if let Some(origin) = glyph.attributes().origin() {
                 shape.attributes_mut().origin = Some(line.here.ctm.apply(origin));

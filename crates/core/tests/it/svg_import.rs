@@ -381,17 +381,7 @@ fn what_does_not_draw_is_skipped() -> Outcome {
 }
 
 /// What each case is, the document or the body of one, and the words its error must hold.
-const NOT_READ: [(&str, &str, &[&str]); 22] = [
-    (
-        "evenodd",
-        r#"<path id="ring" fill-rule="evenodd" d="M0 0 L5 0 L5 5 Z"/>"#,
-        &["<path id=\"ring\">", "fill-rule=\"evenodd\"", "nonzero", "split"],
-    ),
-    (
-        "evenodd in style",
-        r#"<path style="fill-rule:evenodd" d="M0 0 L5 0 L5 5 Z"/>"#,
-        &["fill-rule=\"evenodd\""],
-    ),
+const NOT_READ: [(&str, &str, &[&str]); 20] = [
     ("text without a font", "<text>hi</text>", &["<text>", "font-family"]),
     (
         "gradient fill that is not there",

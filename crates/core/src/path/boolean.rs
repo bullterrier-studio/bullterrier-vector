@@ -88,6 +88,32 @@ impl Path {
         run(self, &Self::new(), OverlayRule::Subject, tolerance, charge)
     }
 
+    /// This path as the even-odd rule fills it, for a renderer that fills nonzero: the same path where the two rules
+    /// fill the same region (its curves kept), else the polygons of the region the even-odd rule leaves, as
+    /// [`Path::resolve`] writes them. Charges as [`Path::resolved`].
+    pub(crate) fn even_odd(
+        &self,
+        tolerance: f64,
+        charge: &mut dyn FnMut(usize) -> Result<(), Error>,
+    ) -> Result<Self, Error> {
+        let tolerance = checked_tolerance(tolerance)?;
+        let flat = contours(self, tolerance, charge)?;
+        let mut region = |fill| {
+            charge(box_pairs(&flat, &[]))?;
+            let none: &[Contour] = &[];
+            let shapes = flat.as_slice().overlay_as::<i64>(&none, OverlayRule::Subject, fill);
+            charge(shapes.iter().flatten().map(Vec::len).sum())?;
+            Ok::<_, Error>(shapes)
+        };
+        let (nonzero, even) = (region(FillRule::NonZero)?, region(FillRule::EvenOdd)?);
+        // the even-odd region lies inside the nonzero one, so equal areas are equal regions
+        let (all, some) = (area(&nonzero), area(&even));
+        if (all - some).abs() <= AREA_AGREES * all.max(1.0) {
+            return Ok(self.clone());
+        }
+        canonical(even, largest(&flat))
+    }
+
     /// As [`Path::union`] and the others, charging as [`Path::resolved`].
     pub(crate) fn combined(
         &self,
@@ -144,6 +170,32 @@ pub(super) fn overlay(
     let shapes = subject.overlay_as::<i64>(&clip, rule, FillRule::NonZero);
     charge(shapes.iter().flatten().map(Vec::len).sum())?;
     canonical(shapes, largest(subject).max(largest(clip)))
+}
+
+/// How far apart, as a share of the area, two areas of one region computed alike may lie: rounding of a sum of a few
+/// thousand terms.
+// constant: double precision keeps 15 digits and the sums are over the edges of one outline
+const AREA_AGREES: f64 = 1e-9;
+
+/// The area the polygons of `shapes` cover: each outer contour less its holes.
+fn area(shapes: &[Vec<Contour>]) -> f64 {
+    let of = |contour: &Contour| {
+        contour
+            .iter()
+            .zip(contour.iter().cycle().skip(1))
+            .map(|(a, b)| a[0] * b[1] - b[0] * a[1])
+            .sum::<f64>()
+            .abs()
+            / 2.0
+    };
+    shapes
+        .iter()
+        .map(|shape| {
+            shape
+                .split_first()
+                .map_or(0.0, |(outer, holes)| of(outer) - holes.iter().map(of).sum::<f64>())
+        })
+        .sum()
 }
 
 /// The region `subject` or `clip` fills, as [`overlay`] makes it: for a kernel built on the union (`sweep.rs`).

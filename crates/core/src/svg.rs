@@ -11,7 +11,7 @@ mod text;
 use self::affine::Affine;
 use self::shapes::Failure;
 use self::style::{Ink, Painting};
-use crate::limits::{MAX_DOCUMENT_BYTES, MAX_SVG_DEPTH, MAX_SVG_ELEMENTS, MAX_SVG_NODES};
+use crate::limits::{MAX_DOCUMENT_BYTES, MAX_SEGMENTS, MAX_SVG_DEPTH, MAX_SVG_ELEMENTS, MAX_SVG_NODES};
 use crate::{Color, Drawing, Error, Font, Paint, Path, Rect, Shape, Stroke};
 use roxmltree::{Document, Node, ParsingOptions};
 use std::collections::BTreeMap;
@@ -47,7 +47,31 @@ struct Context<'a, 'i> {
     options: &'a SvgOptions,
     sheet: css::Sheet,
     ids: BTreeMap<&'a str, Node<'a, 'i>>,
+    /// The segments flattened so far, which `MAX_SEGMENTS` bounds for the whole file.
+    segments: std::cell::Cell<usize>,
 }
+
+impl Context<'_, '_> {
+    /// `path` as `here` fills it: under the even-odd rule, the region that rule leaves (see [`Path::even_odd`]).
+    fn filled(&self, path: Path, node: Node<'_, '_>, here: &Inherited) -> Result<Path, Error> {
+        if !here.painting.even_odd {
+            return Ok(path);
+        }
+        path.even_odd(EVEN_ODD_TOLERANCE, &mut |count| {
+            let spent = self.segments.get().saturating_add(count);
+            self.segments.set(spent);
+            if spent > MAX_SEGMENTS {
+                return Err(refuse(node, format!("has more than MAX_SEGMENTS {MAX_SEGMENTS} segments under fill-rule=\"evenodd\"")));
+            }
+            Ok(())
+        })
+        .map_err(|error| refuse(node, error.reason()))
+    }
+}
+
+/// How far, in design pixels, the straight edges of a shape filled by the even-odd rule may stray from its curves.
+// constant: the tolerance of the booleans (`Path.resolve`), below any visible effect
+const EVEN_ODD_TOLERANCE: f64 = 0.01;
 
 /// What the caller gives [`Drawing::from_svg_with`] for what an SVG names but does not hold: the colour `currentColor`
 /// stands for and the fonts its `<text>` is set in.
@@ -256,6 +280,7 @@ impl Drawing {
                 .filter_map(|node| node.attribute("id").map(|id| (id, node)))
                 .rev()
                 .collect(),
+            segments: std::cell::Cell::new(0),
         };
         let Frame {
             left,
@@ -466,7 +491,7 @@ fn drawn(
     let path: Path = path
         .map_points(|point| Ok(here.ctm.apply(point)))
         .map_err(|error| refuse(node, error.reason()))?;
-    let mut shape = Shape::from_path(path, 0);
+    let mut shape = Shape::from_path(context.filled(path, node, here)?, 0);
     name(&mut shape, node, here);
     painted(&Drawing::from(shape), node, here, opacity, bounds, context)
 }

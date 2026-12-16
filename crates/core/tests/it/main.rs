@@ -126,6 +126,7 @@ mod svg_import;
 mod svg_import_color;
 mod svg_import_css;
 mod svg_import_doctype;
+mod svg_import_evenodd;
 mod svg_import_gradient;
 mod svg_import_text;
 mod svg_import_use;

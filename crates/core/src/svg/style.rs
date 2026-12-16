@@ -4,7 +4,8 @@ use crate::{Align, Cap, Color, Join};
 use std::collections::BTreeMap;
 
 /// The properties that are read.
-const READ: [&str; 15] = [
+const READ: [&str; 16] = [
+    "fill-rule",
     "stop-color",
     "stop-opacity",
     "color",
@@ -24,12 +25,7 @@ const READ: [&str; 15] = [
 
 /// The properties that change what is drawn and are not read: each with the values that change nothing, and what to
 /// do instead. Any other value raises.
-const REFUSED: [(&str, &[&str], &str); 21] = [
-    (
-        "fill-rule",
-        &["nonzero"],
-        "only the nonzero rule is read, because the renderer fills nonzero only; split the shape into separate paths that need no evenodd",
-    ),
+const REFUSED: [(&str, &[&str], &str); 20] = [
     ("clip-path", &["none"], "clip paths are not read"),
     ("mask", &["none"], "masks are not read"),
     ("filter", &["none"], "filters are not read"),
@@ -133,6 +129,8 @@ pub(super) struct Painting {
     pub(super) join: Join,
     pub(super) cap: Cap,
     pub(super) miter_limit: f64,
+    /// Whether the even-odd rule fills (else the nonzero rule).
+    pub(super) even_odd: bool,
     /// What `currentColor` is: the `color` of the nearest element that sets one, else the caller's.
     pub(super) color: Option<Color>,
     /// The `font-family` list as written.
@@ -153,6 +151,7 @@ impl Default for Painting {
             join: Join::Miter,
             cap: Cap::Butt,
             miter_limit: 4.0,
+            even_odd: false,
             color: None,
             family: None,
             font_size: 16.0,
@@ -173,6 +172,13 @@ impl Painting {
                 "color" => self.color = Some(colour(name, value, self.color)?),
                 "fill" => self.fill = ink(name, value, self.color)?,
                 "stroke" => self.stroke = ink(name, value, self.color)?,
+                "fill-rule" => {
+                    self.even_odd = match value {
+                        "nonzero" => false,
+                        "evenodd" => true,
+                        _ => return Err(format!("has {name}=\"{value}\": it is nonzero or evenodd")),
+                    };
+                }
                 "font-family" => self.family = Some(value.to_owned()),
                 "font-size" => {
                     self.font_size = length(name, value)?;
