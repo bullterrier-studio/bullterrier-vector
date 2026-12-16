@@ -790,32 +790,26 @@ impl PyDrawing {
         vector::Drawing::preset_names()
     }
 
-    /// The drawing an SVG document describes, so that `Drawing.from_svg(text).only(id="ring")` picks the part the SVG
-    /// calls "ring". A shape for each `path`, `rect`, `circle`, `ellipse`, `line`, `polyline`
-    /// and `polygon`, in document order, with the attributes `id`, `class` and `group` (the ids of the enclosing `g`
-    /// elements joined by `/`, as `"logo/mark"`) besides `index` and `order`, so `only(id="ring")` picks a part by name.
-    /// `only(group=...)` and `only(**{"class": ...})` match the whole attribute text (`class="st0 st1"` is selected by
-    /// `"st0 st1"`, not `"st0"`); `class` is a Python keyword, so it goes in a dict. The `viewBox` is the size; `transform`s are worked into the points.
-    /// `fill` (black unless set), `stroke`, `stroke-width`, `stroke-opacity`, `fill-opacity`, `stroke-linejoin`,
-    /// `stroke-linecap` and `stroke-miterlimit` are read as attributes or in `style` and handed down groups; `opacity`
-    /// on shapes; colours as `#rgb`, `#rrggbb`, `#rrggbbaa` or `none`; lengths in pixels.
+    /// The drawing an SVG document describes: a shape for each `path`, `rect`, `circle`, `ellipse`, `line`, `polyline`
+    /// and `polygon` (and each glyph of a `<text>`), in document order, with the attributes `id`, `class` and `group`
+    /// (the ids of the enclosing `g` elements joined by `/`) besides `index` and `order`, so `only(id="ring")` picks
+    /// a part by name. `only(group=...)` and `only(**{"class": ...})` match the whole attribute text
+    /// (`class="st0 st1"` is `"st0 st1"`). The `viewBox` is the size; `transform`s are worked into the points.
+    /// `fill` (black unless set), `stroke`, their opacities, `stroke-width`, `-linejoin`, `-linecap`, `-miterlimit`
+    /// and `fill-rule` are read as attributes, in `style` or in a `<style>` sheet of `.class`, `#id` and element
+    /// rules, and handed down groups; so are `opacity` (on a shape, or a `g` or `use` that draws one), `clip-path`
+    /// (a `clipPath` of shapes), `use` and `defs`, a `<!DOCTYPE>` whose entities are plain text, colours as `#rgb`,
+    /// `#rrggbb`, `#rrggbbaa`, `none`, `currentColor`, the 17 basic names and `url(#id)` of a linear or radial
+    /// gradient; lengths in pixels.
     ///
     /// Every imported shape has a fill, so `.stroke(c)` alone leaves it showing: outline everything with
     /// `Drawing.from_svg(text).fill("none").stroke(c)` (call `.only(...)` first to keep some fills).
-    ///
-    /// Also read: `fill-rule="evenodd"` (the shape is the region that rule leaves), `use` and `defs`, `<style>` sheets
-    /// of `.class`, `#id` and element rules, `<!DOCTYPE>` headers whose entities are plain text, `currentColor` and
-    /// `fill="url(#id)"` of a linear or radial gradient and `clip-path` of a `clipPath` of shapes.
-    ///
-    /// What is not read raises a `ParameterError` naming the element or attribute: patterns, `mask`,
-    /// `filter`, markers, dashes, `paint-order`, `vector-effect`, `transform-origin`, `textPath`, `image`,
-    /// `<?xml-stylesheet?>`, a `transform` in `style`, nested `svg`, `opacity` on a `g`, colour names and `rgb()`,
-    /// units other than pixels, a stroke under a transform that stretches one way, an elliptical radial gradient.
-    /// Past 20,000 elements or 128 levels of nesting it raises too.
-    ///
     /// `color` is what `currentColor` means where the file sets no `color` of its own, and `fonts` maps a
     /// `font-family` name to the `Font` its `<text>` is set in (as outlines); `<text>` with no font for its family and
-    /// `currentColor` with no colour raise a `ParameterError` naming what to give.
+    /// `currentColor` with no colour raise a `ParameterError` naming what to give. What is not read raises a `ParameterError` naming the element or attribute: patterns, `mask`, `filter`,
+    /// markers, dashes, `paint-order`, `vector-effect`, `textPath`, `image`, nested `svg`, `opacity` on a group of
+    /// several shapes, other colour names and `rgb()`, units other than pixels, an elliptical radial gradient, more
+    /// than 20,000 elements or 128 levels.
     #[staticmethod]
     #[pyo3(signature = (text, *, color=None, fonts=None))]
     fn from_svg(
