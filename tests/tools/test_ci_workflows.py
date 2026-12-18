@@ -73,3 +73,12 @@ def test_the_two_grids_together_are_every_system_and_python_once():
     assert reference.isdisjoint(rest)
     assert reference | rest == set(itertools.product(SYSTEMS, PYTHONS))
     assert {system for system, _ in reference} == {"ubuntu-latest", "macos-latest"}  # Linux x86-64, macOS arm64
+
+
+def test_security_scans_the_full_git_history_for_secrets():
+    """A key committed and removed later is still in the history, so the scan checks out every commit, and runs the
+    gitleaks version mise.toml pins."""
+    job = load("security.yml")["jobs"]["secrets"]
+    assert any(step.get("with", {}).get("fetch-depth") == 0 for step in job["steps"])
+    assert any(step.get("uses", "").startswith("jdx/mise-action@") for step in job["steps"])
+    assert any(step.get("run", "").startswith("gitleaks git --redact") for step in job["steps"])
